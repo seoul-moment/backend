@@ -1,0 +1,56 @@
+server:
+  tomcat:
+    mbeanregistry:
+      enabled: true
+    threads:
+      max: ${TOMCAT_THREADS_MAX:200}
+
+spring:
+  config:
+    activate:
+      on-profile: dev
+    import:
+      - optional:file:.env[.properties]
+
+  docker:
+    compose:
+      lifecycle-management: start_only
+
+  jackson:
+    time-zone: Asia/Seoul
+
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+
+  datasource:
+    url: ${DB_URL:jdbc:mysql://localhost:3306/moment_seoul?serverTimezone=Asia/Seoul&characterEncoding=UTF-8}
+    username: ${DB_USERNAME:moment}
+    password: ${DB_PW:}
+    driver-class-name: com.mysql.cj.jdbc.Driver
+    hikari:
+      maximum-pool-size: ${HIKARI_MAXIMUM_POOL_SIZE:10}
+
+mybatis:
+  mapper-locations: classpath*:mapper/**/*.xml
+  configuration:
+    map-underscore-to-camel-case: true
+
+cors:
+  allowed-origins: http://localhost:3000
+  allowed-methods: GET, POST, PUT, PATCH, DELETE, OPTIONS
+  allowed-headers: Authorization, Content-Type, X-Latitude, X-Longitude, X-Requested-With
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health, metrics
+  metrics:
+    tags:
+      application: moment-seoul
+  endpoint:
+    health:
+      probes:
+        enabled: true

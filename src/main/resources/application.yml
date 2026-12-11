@@ -1,0 +1,5 @@
+spring:
+  application:
+    name: moment-seoul
+  profiles:
+    active: dev

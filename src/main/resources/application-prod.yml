@@ -1,0 +1,53 @@
+server:
+  tomcat:
+    mbeanregistry:
+      enabled: true
+    threads:
+      max: ${TOMCAT_THREADS_MAX:200}
+
+spring:
+  config:
+    activate:
+      on-profile: prod
+    import:
+      - optional:file:.env[.properties]
+
+  jackson:
+    time-zone: Asia/Seoul
+
+  data:
+    redis:
+      host: ${REDIS_HOST}
+      port: ${REDIS_PORT:6379}
+      password: ${REDIS_PASSWORD}
+
+  datasource:
+    url: ${DB_URL}
+    username: ${DB_USERNAME}
+    password: ${DB_PW}
+    driver-class-name: com.mysql.cj.jdbc.Driver
+    hikari:
+      maximum-pool-size: ${HIKARI_MAXIMUM_POOL_SIZE:10}
+
+mybatis:
+  mapper-locations: classpath*:mapper/**/*.xml
+  configuration:
+    map-underscore-to-camel-case: true
+
+cors:
+  allowed-origins: ${CORS_ALLOWED_ORIGINS}
+  allowed-methods: ${CORS_ALLOWED_METHODS:GET, POST, PUT, PATCH, DELETE, OPTIONS}
+  allowed-headers: ${CORS_ALLOWED_HEADERS:Authorization, Content-Type, X-Latitude, X-Longitude, X-Requested-With}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health, metrics
+  metrics:
+    tags:
+      application: moment-seoul
+  endpoint:
+    health:
+      probes:
+        enabled: true
