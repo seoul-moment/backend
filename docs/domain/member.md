@@ -12,7 +12,7 @@
 - birth_date: 생년월일
 - gender: 성별 (MALE, FEMALE)
 - zone_id: 등록 동네 (FK → Zone, Nullable) (NULL = 서울 비거주)
-- status: 회원 상태 (ACTIVE, WITHDRAWN)
+- status: 회원 상태 (ACTIVE, INACTIVE)
 - created_at: 가입 일시
 - updated_at: 수정 일시
 - deleted_at: 탈퇴 일시 (Nullable)
@@ -55,7 +55,7 @@
 ### 탈퇴
 
 - 회원은 비밀번호 재확인 후 탈퇴할 수 있다.
-- 탈퇴는 soft delete로 처리한다: status를 WITHDRAWN으로 바꾸고 deleted_at을 기록한다.
+- 탈퇴는 soft delete로 처리한다: status를 INACTIVE로 바꾸고 deleted_at을 기록한다.
 - 탈퇴 시 발급된 토큰은 즉시 무효화한다 (Refresh Token 삭제, Access Token 블랙리스트 등록).
 - 탈퇴 시 이메일과 닉네임은 `withdrawn_{member_id}` 형태로 변경하여, 동일한 이메일·닉네임으로 재가입할 수 있도록 한다.
 - 탈퇴한 회원이 작성한 게시글·댓글은 유지하며, 작성자는 "탈퇴한 회원"으로 표시한다.
