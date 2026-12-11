@@ -2,6 +2,7 @@ plugins {
     java
     id("org.springframework.boot") version "4.0.10"
     id("io.spring.dependency-management") version "1.1.7"
+    id("com.google.cloud.tools.jib") version "3.5.5"
 }
 
 group = "com.momentseoul"
@@ -45,6 +46,32 @@ dependencies {
     testAnnotationProcessor("org.projectlombok:lombok")
 }
 
+
+jib {
+    from {
+        image = "eclipse-temurin:25-jre"
+        platforms {
+            platform {
+                architecture = "arm64"
+                os = "linux"
+            }
+        }
+    }
+    to {
+        image = "ghcr.io/seoul-moment/backend"
+        tags = setOf("latest")
+    }
+    container {
+        jvmFlags = listOf(
+            "-XX:+UseContainerSupport",
+            "-XX:MaxRAMPercentage=75.0",
+            "-Duser.timezone=Asia/Seoul"
+        )
+        ports = listOf("8080")
+        user = "1000:1000"
+        creationTime = "USE_CURRENT_TIMESTAMP"
+    }
+}
 
 tasks.withType<Test> {
     useJUnitPlatform()
