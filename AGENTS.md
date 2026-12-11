@@ -18,14 +18,16 @@
 구현·수정·리뷰 전 반드시 관련 문서를 먼저 확인한다. 미확정 사항을 임의로 추측해 구현하지 않으며, 합의된 설계 변경 시 문서도 함께 갱신한다.
 
 - **도메인 명세 (필드·제약조건):** `docs/domain/README.md` (`member.md`, `zone.md`, `post.md`, `comment.md`, `post-like.md`)
+- **코드 컨벤션 (계층별 작성 규칙):** `docs/convention.md`
 
 ---
 
 ## 3. 백엔드 공통 구현 규칙
 
-- **API 규약:**
+- **API 및 코드 규약:**
   - Base URL은 `/api/v1`, JSON 필드는 **camelCase**, DB 컬럼은 **snake_case**, 일시는 ISO-8601 KST(`+09:00`) 형식을 사용한다.
-  - 모든 API 응답은 공통 응답 구조(`{ success, data, error }`)로 감싼다.
+  - 모든 API 응답은 공통 응답 구조(`ApiResponse`: `{ result, data, error }`)로 감싸며, 비즈니스 예외는 `CoreException`과 도메인별 `ErrorCode` 구현 Enum을 사용한다.
+  - 계층별(Domain, Mapper, Service, Controller, Test) 상세 코드 작성 규칙은 반드시 `docs/convention.md`를 따른다.
   - 새 에러 코드가 필요하면 팀과 먼저 정의한 뒤 구현한다.
 - **인증 및 위치 처리:**
   - 인증 헤더(`Authorization: Bearer {accessToken}`)는 Security JWT 필터에서 검증하고 블랙리스트 여부를 확인한다.

@@ -22,6 +22,7 @@
 ## 문서 구조
 
 - [도메인 명세](./docs/domain/README.md) (`Member`, `Zone`, `Post`, `Comment`, `PostLike`)
+- [백엔드 코드 컨벤션](./docs/convention.md) (`Domain` · `Mapper` · `Service` · `Controller` · `Test`)
 
 ## 개발 워크플로우
 

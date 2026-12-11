@@ -35,14 +35,15 @@ void createPost_within24HoursInSameZone_throwsException() {
 
     // when & then
     assertThatThrownBy(() -> postService.create(...))
-            .isInstanceOf(CustomException.class)
-            .extracting(e -> ((CustomException) e).getErrorCode())
-            .isEqualTo(ErrorCode.POST_003);
+            .isInstanceOf(CoreException.class)
+            .extracting(e -> ((CoreException) e).getErrorCode())
+            .isEqualTo(PostError.DUPLICATE_WITHIN_24_HOURS);
 }
 ```
 
 ## 3. 검증 원칙
 
+- **1테스트 1행위:** 하나의 테스트 메서드는 하나의 정상 또는 실패 시나리오만 검증한다. 여러 메서드의 예외나 서로 다른 조건을 한 테스트에 묶지 않는다.
 - **상태 변경 재조회 검증:** 생성·수정·삭제·토큰 저장/무효화 등 상태 변경 테스트는 메서드 반환값만 확인하지 않고 **DB나 Redis에서 직접 다시 조회해** 실제 반영 여부를 검증한다.
 - **예외 검증:** 예외가 발생하는 테스트는 예외 타입만 확인하지 않고 **메시지 또는 `ErrorCode`를 함께 검증**한다.
 - **경계값·실패 경로 포함:** 정상 흐름뿐 아니라 권한 없음, Zone 불일치, 소프트 삭제(`DELETED`) 제외, 중복 요청 등 도메인 규칙의 실패 경로를 함께 검증한다.
