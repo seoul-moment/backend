@@ -43,7 +43,7 @@ cors:
   allowed-headers: Authorization, Content-Type, X-Latitude, X-Longitude, X-Requested-With
 
 jwt:
-  secret: ${JWT_SECRET:moment-seoul-local-dev-jwt-secret-key-at-least-32-bytes}
+  secret: ${JWT_SECRET}
   access-token-validity: 30m
   refresh-token-validity: 14d
 

@@ -1,7 +1,9 @@
 package com.momentseoul.momentseoul.global.config;
 
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.options;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -28,6 +30,7 @@ import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.http.HttpHeaders;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.oauth2.jose.jws.MacAlgorithm;
 import org.springframework.security.oauth2.jwt.JwsHeader;
 import org.springframework.security.oauth2.jwt.Jwt;
@@ -97,17 +100,17 @@ class SecurityConfigTest {
     }
 
     @Test
-    @DisplayName("만료된 Access Token으로 보호 경로에 요청하면 401 상태와 ApiResponse 공통 에러로 응답한다.")
+    @DisplayName("만료 시각이 10초 지난 Access Token으로 보호 경로에 요청하면 401 상태와 ApiResponse 공통 에러로 응답한다.")
     void protectedEndpoint_expiredAccessToken_returns401ApiResponse() throws Exception {
         // given
-        Instant past = Instant.now().minus(Duration.ofHours(1));
+        Instant expiredAt = Instant.now().minus(Duration.ofSeconds(10));
         JwsHeader header = JwsHeader.with(MacAlgorithm.HS256).build();
         JwtClaimsSet claims = JwtClaimsSet.builder()
                 .id("expired-jti")
                 .subject("1")
                 .claim("type", TokenType.ACCESS.name())
-                .issuedAt(past.minus(Duration.ofMinutes(30)))
-                .expiresAt(past)
+                .issuedAt(expiredAt.minus(Duration.ofMinutes(30)))
+                .expiresAt(expiredAt)
                 .build();
         String expiredToken = jwtEncoder.encode(JwtEncoderParameters.from(header, claims)).getTokenValue();
 
@@ -118,6 +121,32 @@ class SecurityConfigTest {
                 .andExpect(jsonPath("$.result").value("ERROR"))
                 .andExpect(jsonPath("$.error.code").value(CommonError.UNAUTHORIZED.getCode()))
                 .andExpect(jsonPath("$.error.message").value(CommonError.UNAUTHORIZED.getMessage()));
+    }
+
+    @Test
+    @DisplayName("형식이 잘못된 Bearer 토큰으로 보호 경로에 요청하면 401 상태와 ApiResponse 공통 에러로 응답한다.")
+    void protectedEndpoint_malformedToken_returns401ApiResponse() throws Exception {
+        // given & when & then
+        mockMvc.perform(get("/api/v1/members/me")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer not-a-valid-jwt"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.result").value("ERROR"))
+                .andExpect(jsonPath("$.error.code").value(CommonError.UNAUTHORIZED.getCode()));
+    }
+
+    @Test
+    @DisplayName("권한이 부족한 보호 경로에 유효한 Access Token으로 요청하면 403 상태와 ApiResponse 공통 에러로 응답한다.")
+    void protectedEndpoint_insufficientAuthority_returns403ApiResponse() throws Exception {
+        // given
+        String accessToken = jwtTokenProvider.issueAccessToken(1L);
+
+        // when & then
+        mockMvc.perform(get("/api/v1/admin/only")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.result").value("ERROR"))
+                .andExpect(jsonPath("$.error.code").value(CommonError.FORBIDDEN.getCode()))
+                .andExpect(jsonPath("$.error.message").value(CommonError.FORBIDDEN.getMessage()));
     }
 
     @Test
@@ -206,6 +235,41 @@ class SecurityConfigTest {
     }
 
     @Test
+    @DisplayName("토큰 재발급 경로에 만료된 Access Token 헤더가 포함되어도 401로 차단되지 않는다.")
+    void publicEndpoint_reissueWithExpiredAccessToken_allowsRequest() throws Exception {
+        // given
+        Instant expiredAt = Instant.now().minus(Duration.ofMinutes(5));
+        JwsHeader header = JwsHeader.with(MacAlgorithm.HS256).build();
+        JwtClaimsSet claims = JwtClaimsSet.builder()
+                .id("reissue-expired-jti")
+                .subject("1")
+                .claim("type", TokenType.ACCESS.name())
+                .issuedAt(expiredAt.minus(Duration.ofMinutes(30)))
+                .expiresAt(expiredAt)
+                .build();
+        String expiredToken = jwtEncoder.encode(JwtEncoderParameters.from(header, claims)).getTokenValue();
+
+        // when & then
+        mockMvc.perform(post("/api/v1/auth/reissue")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + expiredToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.result").value("SUCCESS"));
+    }
+
+    @Test
+    @DisplayName("허용된 Origin의 CORS preflight 요청은 인증 없이 통과하고 허용 헤더를 반환한다.")
+    void corsPreflight_allowedOrigin_returnsCorsHeaders() throws Exception {
+        // given & when & then
+        mockMvc.perform(options("/api/v1/members/me")
+                        .header(HttpHeaders.ORIGIN, "http://localhost:3000")
+                        .header(HttpHeaders.ACCESS_CONTROL_REQUEST_METHOD, "GET")
+                        .header(HttpHeaders.ACCESS_CONTROL_REQUEST_HEADERS, "Authorization, X-Latitude, X-Longitude"))
+                .andExpect(status().isOk())
+                .andExpect(header().string(HttpHeaders.ACCESS_CONTROL_ALLOW_ORIGIN, "http://localhost:3000"))
+                .andExpect(header().string(HttpHeaders.ACCESS_CONTROL_ALLOW_CREDENTIALS, "true"));
+    }
+
+    @Test
     @DisplayName("이메일 중복 확인 경로는 인증 토큰 없이 접근할 수 있다.")
     void publicEndpoint_checkEmail_allowsWithoutToken() throws Exception {
         // given & when & then
@@ -262,6 +326,12 @@ class SecurityConfigTest {
         @GetMapping("/api/v1/members/me")
         ApiResponse<Map<String, Object>> me(@LoginMemberId Long memberId) {
             return ApiResponse.success(Map.of("memberId", memberId));
+        }
+
+        @PreAuthorize("hasRole('ADMIN')")
+        @GetMapping("/api/v1/admin/only")
+        ApiResponse<Void> adminOnly() {
+            return ApiResponse.success();
         }
 
         @PostMapping("/api/v1/members")

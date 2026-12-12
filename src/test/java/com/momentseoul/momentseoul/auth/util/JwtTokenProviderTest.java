@@ -134,22 +134,59 @@ class JwtTokenProviderTest {
     }
 
     @Test
-    @DisplayName("만료 시각이 지난 토큰을 검증하면 JwtException이 발생한다.")
+    @DisplayName("만료 시각이 10초 지난 토큰을 검증하면 허용 오차 없이 즉시 JwtException이 발생한다.")
     void decodeAccessToken_expiredToken_throwsJwtException() {
         // given
-        Instant past = FixedClockTestConfiguration.FIXED_INSTANT.minus(Duration.ofHours(1));
+        Instant expiredAt = FixedClockTestConfiguration.FIXED_INSTANT.minus(Duration.ofSeconds(10));
         JwsHeader header = JwsHeader.with(MacAlgorithm.HS256).build();
         JwtClaimsSet claims = JwtClaimsSet.builder()
                 .id("expired-jti")
                 .subject("1")
                 .claim("type", TokenType.ACCESS.name())
-                .issuedAt(past.minus(Duration.ofMinutes(30)))
-                .expiresAt(past)
+                .issuedAt(expiredAt.minus(Duration.ofMinutes(30)))
+                .expiresAt(expiredAt)
                 .build();
         String expiredToken = jwtEncoder.encode(JwtEncoderParameters.from(header, claims)).getTokenValue();
 
         // when & then
         assertThatThrownBy(() -> jwtTokenProvider.decodeAccessToken(expiredToken))
+                .isInstanceOf(JwtException.class);
+    }
+
+    @Test
+    @DisplayName("subject가 숫자 형식이 아닌 토큰을 검증하면 JwtException이 발생한다.")
+    void decodeAccessToken_nonNumericSubject_throwsJwtException() {
+        // given
+        JwsHeader header = JwsHeader.with(MacAlgorithm.HS256).build();
+        JwtClaimsSet claims = JwtClaimsSet.builder()
+                .id("invalid-sub-jti")
+                .subject("not-a-number")
+                .claim("type", TokenType.ACCESS.name())
+                .issuedAt(FixedClockTestConfiguration.FIXED_INSTANT)
+                .expiresAt(FixedClockTestConfiguration.FIXED_INSTANT.plus(Duration.ofMinutes(30)))
+                .build();
+        String invalidSubToken = jwtEncoder.encode(JwtEncoderParameters.from(header, claims)).getTokenValue();
+
+        // when & then
+        assertThatThrownBy(() -> jwtTokenProvider.decodeAccessToken(invalidSubToken))
+                .isInstanceOf(JwtException.class);
+    }
+
+    @Test
+    @DisplayName("jti가 누락된 토큰을 검증하면 JwtException이 발생한다.")
+    void decodeAccessToken_missingJti_throwsJwtException() {
+        // given
+        JwsHeader header = JwsHeader.with(MacAlgorithm.HS256).build();
+        JwtClaimsSet claims = JwtClaimsSet.builder()
+                .subject("1")
+                .claim("type", TokenType.ACCESS.name())
+                .issuedAt(FixedClockTestConfiguration.FIXED_INSTANT)
+                .expiresAt(FixedClockTestConfiguration.FIXED_INSTANT.plus(Duration.ofMinutes(30)))
+                .build();
+        String missingJtiToken = jwtEncoder.encode(JwtEncoderParameters.from(header, claims)).getTokenValue();
+
+        // when & then
+        assertThatThrownBy(() -> jwtTokenProvider.decodeAccessToken(missingJtiToken))
                 .isInstanceOf(JwtException.class);
     }
 

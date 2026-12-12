@@ -8,6 +8,8 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.core.AuthenticationException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
@@ -26,6 +28,16 @@ public class ApiControllerAdvice extends ResponseEntityExceptionHandler {
             log.info("BusinessException : {} {}", e.getErrorCode().getCode(), e.getMessage());
         }
         return new ResponseEntity<>(ApiResponse.error(e.getErrorCode(), e.getData()), e.getErrorCode().getStatus());
+    }
+
+    @ExceptionHandler(AccessDeniedException.class)
+    public void handleAccessDeniedException(AccessDeniedException e) {
+        throw e;
+    }
+
+    @ExceptionHandler(AuthenticationException.class)
+    public void handleAuthenticationException(AuthenticationException e) {
+        throw e;
     }
 
     @ExceptionHandler(Exception.class)
