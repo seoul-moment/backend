@@ -39,11 +39,16 @@ cors:
   allowed-methods: ${CORS_ALLOWED_METHODS:GET, POST, PUT, PATCH, DELETE, OPTIONS}
   allowed-headers: ${CORS_ALLOWED_HEADERS:Authorization, Content-Type, X-Latitude, X-Longitude, X-Requested-With}
 
+jwt:
+  secret: ${JWT_SECRET}
+  access-token-validity: 30m
+  refresh-token-validity: 14d
+
 management:
   endpoints:
     web:
       exposure:
-        include: health, metrics
+        include: health, info, metrics
   metrics:
     tags:
       application: moment-seoul
@@ -51,3 +56,9 @@ management:
     health:
       probes:
         enabled: true
+
+springdoc:
+  api-docs:
+    enabled: false
+  swagger-ui:
+    enabled: false

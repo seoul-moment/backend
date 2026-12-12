@@ -19,6 +19,7 @@
 
 - **도메인 명세 (필드·제약조건):** `docs/domain/README.md` (`member.md`, `zone.md`, `post.md`, `comment.md`, `post-like.md`)
 - **코드 컨벤션 (계층별 작성 규칙):** `docs/convention.md`
+- **인증 주체 주입 (`@LoginMemberId` 사용법):** `docs/login-member-id.md`
 
 ---
 
@@ -31,6 +32,7 @@
   - 새 에러 코드가 필요하면 팀과 먼저 정의한 뒤 구현한다.
 - **인증 및 위치 처리:**
   - 인증 헤더(`Authorization: Bearer {accessToken}`)는 Security JWT 필터에서 검증하고 블랙리스트 여부를 확인한다.
+  - 컨트롤러에서 로그인 회원 ID가 필요할 때는 `@LoginMemberId Long memberId`를 사용한다 (`docs/login-member-id.md`).
   - 위치 헤더(`X-Latitude`, `X-Longitude`)는 컨트롤러마다 중복 파싱하지 않고 공통 `ArgumentResolver`(또는 인터셉터)에서 Zone 판정(`LOC-01`)을 일괄 처리한다.
 - **MySQL 8 공간 타입 & MyBatis 주의사항:**
   - `SRID 4326`에서 WKT `POINT(경도 위도)`를 생성할 때 반드시 `'axis-order=long-lat'` 옵션을 명시한다 (`docs/domain/zone.md`).
