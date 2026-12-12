@@ -3,6 +3,7 @@ package com.momentseoul.momentseoul.auth.jwt;
 import com.momentseoul.momentseoul.auth.infrastructure.AccessTokenBlacklistRepository;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
+import java.time.Duration;
 import javax.crypto.SecretKey;
 import javax.crypto.spec.SecretKeySpec;
 import org.springframework.context.annotation.Bean;
@@ -47,23 +48,12 @@ public class JwtConfig {
                 .macAlgorithm(MacAlgorithm.HS256)
                 .build();
 
-        JwtTimestampValidator timestampValidator = new JwtTimestampValidator();
-        timestampValidator.setClock(clock);
-
-        OAuth2TokenValidator<Jwt> typeValidator = tokenTypeValidator(TokenType.ACCESS);
-        OAuth2TokenValidator<Jwt> blacklistValidator = jwt -> {
-            String jti = jwt.getId();
-            if (jti == null || jti.isBlank() || blacklistRepository.isBlacklisted(jti)) {
-                return OAuth2TokenValidatorResult.failure(
-                        new OAuth2Error("invalid_token", "토큰이 무효화되었습니다.", null));
-            }
-            return OAuth2TokenValidatorResult.success();
-        };
-
         decoder.setJwtValidator(new DelegatingOAuth2TokenValidator<>(
-                timestampValidator,
-                typeValidator,
-                blacklistValidator
+                timestampValidator(clock),
+                subjectValidator(),
+                tokenTypeValidator(TokenType.ACCESS),
+                jtiValidator(),
+                blacklistValidator(blacklistRepository)
         ));
         return decoder;
     }
@@ -74,14 +64,39 @@ public class JwtConfig {
                 .macAlgorithm(MacAlgorithm.HS256)
                 .build();
 
-        JwtTimestampValidator timestampValidator = new JwtTimestampValidator();
-        timestampValidator.setClock(clock);
-
         decoder.setJwtValidator(new DelegatingOAuth2TokenValidator<>(
-                timestampValidator,
-                tokenTypeValidator(TokenType.REFRESH)
+                timestampValidator(clock),
+                subjectValidator(),
+                tokenTypeValidator(TokenType.REFRESH),
+                jtiValidator()
         ));
         return decoder;
+    }
+
+    private JwtTimestampValidator timestampValidator(Clock clock) {
+        JwtTimestampValidator validator = new JwtTimestampValidator(Duration.ZERO);
+        validator.setClock(clock);
+        return validator;
+    }
+
+    private OAuth2TokenValidator<Jwt> subjectValidator() {
+        return jwt -> {
+            String subject = jwt.getSubject();
+            if (subject == null || subject.isBlank()) {
+                return OAuth2TokenValidatorResult.failure(
+                        new OAuth2Error("invalid_token", "토큰의 subject가 누락되었습니다.", null));
+            }
+            try {
+                if (Long.parseLong(subject) <= 0) {
+                    return OAuth2TokenValidatorResult.failure(
+                            new OAuth2Error("invalid_token", "토큰의 subject가 올바르지 않습니다.", null));
+                }
+            } catch (NumberFormatException e) {
+                return OAuth2TokenValidatorResult.failure(
+                        new OAuth2Error("invalid_token", "토큰의 subject가 숫자 형식이 아닙니다.", null));
+            }
+            return OAuth2TokenValidatorResult.success();
+        };
     }
 
     private OAuth2TokenValidator<Jwt> tokenTypeValidator(TokenType expectedType) {
@@ -89,6 +104,27 @@ public class JwtConfig {
             if (!expectedType.name().equals(jwt.getClaimAsString("type"))) {
                 return OAuth2TokenValidatorResult.failure(
                         new OAuth2Error("invalid_token", expectedType.name() + " 토큰이 아닙니다.", null));
+            }
+            return OAuth2TokenValidatorResult.success();
+        };
+    }
+
+    private OAuth2TokenValidator<Jwt> jtiValidator() {
+        return jwt -> {
+            String jti = jwt.getId();
+            if (jti == null || jti.isBlank()) {
+                return OAuth2TokenValidatorResult.failure(
+                        new OAuth2Error("invalid_token", "토큰 식별자(jti)가 누락되었습니다.", null));
+            }
+            return OAuth2TokenValidatorResult.success();
+        };
+    }
+
+    private OAuth2TokenValidator<Jwt> blacklistValidator(AccessTokenBlacklistRepository blacklistRepository) {
+        return jwt -> {
+            if (blacklistRepository.isBlacklisted(jwt.getId())) {
+                return OAuth2TokenValidatorResult.failure(
+                        new OAuth2Error("invalid_token", "로그아웃되었거나 무효화된 토큰입니다.", null));
             }
             return OAuth2TokenValidatorResult.success();
         };
