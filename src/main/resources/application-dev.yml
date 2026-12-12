@@ -59,3 +59,13 @@ management:
     health:
       probes:
         enabled: true
+
+springdoc:
+  api-docs:
+    enabled: true
+  swagger-ui:
+    enabled: true
+    persist-authorization: true
+    tags-sorter: alpha
+    operations-sorter: method
+    display-request-duration: true

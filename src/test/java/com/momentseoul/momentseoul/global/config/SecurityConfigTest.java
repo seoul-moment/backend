@@ -5,6 +5,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.redirectedUrl;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.momentseoul.momentseoul.TestcontainersConfiguration;
@@ -318,6 +319,82 @@ class SecurityConfigTest {
         // given & when & then
         mockMvc.perform(get("/actuator/health"))
                 .andExpect(status().isOk());
+    }
+
+    @Test
+    @DisplayName("인증 없이 /swagger-ui.html 요청 시 차단되지 않고 Swagger UI로 리다이렉트된다.")
+    void swaggerUiHtml_withoutAuthentication_redirectsToSwaggerUi() throws Exception {
+        // given & when & then
+        mockMvc.perform(get("/swagger-ui.html"))
+                .andExpect(status().is3xxRedirection())
+                .andExpect(redirectedUrl("/swagger-ui/index.html"));
+    }
+
+    @Test
+    @DisplayName("인증 없이 /swagger-ui/index.html 요청 시 200 OK를 반환한다.")
+    void swaggerUiIndex_withoutAuthentication_returnsOk() throws Exception {
+        // given & when & then
+        mockMvc.perform(get("/swagger-ui/index.html"))
+                .andExpect(status().isOk());
+    }
+
+    @Test
+    @DisplayName("인증 없이 /v3/api-docs 요청 시 JWT 인증과 위치 헤더 스키마가 포함된 OpenAPI 명세를 반환한다.")
+    void apiDocs_withoutAuthentication_returnsOpenApiSpecWithSecuritySchemes() throws Exception {
+        // given & when & then
+        mockMvc.perform(get("/v3/api-docs"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.info.title").value("Moment Seoul API"))
+                .andExpect(jsonPath("$.info.version").value("v1"))
+                .andExpect(jsonPath("$.components.securitySchemes.bearerAuth.type").value("http"))
+                .andExpect(jsonPath("$.components.securitySchemes.bearerAuth.scheme").value("bearer"))
+                .andExpect(jsonPath("$.components.securitySchemes.bearerAuth.bearerFormat").value("JWT"))
+                .andExpect(jsonPath("$.components.securitySchemes.latitudeHeader.type").value("apiKey"))
+                .andExpect(jsonPath("$.components.securitySchemes.latitudeHeader.in").value("header"))
+                .andExpect(jsonPath("$.components.securitySchemes.latitudeHeader.name").value("X-Latitude"))
+                .andExpect(jsonPath("$.components.securitySchemes.longitudeHeader.type").value("apiKey"))
+                .andExpect(jsonPath("$.components.securitySchemes.longitudeHeader.in").value("header"))
+                .andExpect(jsonPath("$.components.securitySchemes.longitudeHeader.name").value("X-Longitude"))
+                .andExpect(jsonPath("$.security[0].bearerAuth").isArray())
+                .andExpect(jsonPath("$.security[0].latitudeHeader").isArray())
+                .andExpect(jsonPath("$.security[0].longitudeHeader").isArray());
+    }
+
+    @Test
+    @DisplayName("Swagger API Docs 경로에 유효하지 않은 Bearer 토큰 헤더가 포함되어도 401로 차단되지 않는다.")
+    void apiDocs_withInvalidBearerToken_allowsRequest() throws Exception {
+        // given & when & then
+        mockMvc.perform(get("/v3/api-docs")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer invalid-or-expired-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.info.title").value("Moment Seoul API"));
+    }
+
+    @Test
+    @DisplayName("인증 없이 /v3/api-docs/swagger-config 요청 시 200 OK와 인증 유지 옵션을 반환한다.")
+    void swaggerConfig_withoutAuthentication_returnsOkWithPersistAuthorization() throws Exception {
+        // given & when & then
+        mockMvc.perform(get("/v3/api-docs/swagger-config"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.persistAuthorization").value(true));
+    }
+
+    @Test
+    @DisplayName("인증 없이 /v3/api-docs.yaml 요청 시 200 OK를 반환한다.")
+    void apiDocsYaml_withoutAuthentication_returnsOk() throws Exception {
+        // given & when & then
+        mockMvc.perform(get("/v3/api-docs.yaml"))
+                .andExpect(status().isOk());
+    }
+
+    @Test
+    @DisplayName("인증 없이 Swagger 경로에 GET 외의 HTTP 메서드로 요청하면 401 상태와 ApiResponse 에러로 거부된다.")
+    void apiDocs_postWithoutAuthentication_returns401ApiResponse() throws Exception {
+        // given & when & then
+        mockMvc.perform(post("/v3/api-docs"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.result").value("ERROR"))
+                .andExpect(jsonPath("$.error.code").value(CommonError.UNAUTHORIZED.getCode()));
     }
 
     @RestController
