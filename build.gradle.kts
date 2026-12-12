@@ -56,6 +56,7 @@ dependencies {
 
 
 jib {
+    configurationName = "productionRuntimeClasspath"
     from {
         image = "eclipse-temurin:25-jre"
         platforms {
