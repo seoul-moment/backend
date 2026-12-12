@@ -6,8 +6,14 @@ plugins {
 }
 
 group = "com.momentseoul"
-version = "0.0.1-SNAPSHOT"
+if (version == Project.DEFAULT_VERSION) {
+    version = "0.0.1-SNAPSHOT"
+}
 description = "moment-seoul"
+
+springBoot {
+    buildInfo()
+}
 
 java {
     toolchain {

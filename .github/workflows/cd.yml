@@ -2,12 +2,17 @@ name: CD
 
 on:
   push:
-    branches:
-      - main
+    tags:
+      - 'v*'
   workflow_dispatch:
+    inputs:
+      image_tag:
+        description: '수동 배포 시 사용할 이미지 태그 (미입력 시 커밋 SHA 7자리)'
+        required: false
+        type: string
 
 concurrency:
-  group: cd-main
+  group: cd-release
   cancel-in-progress: false
 
 jobs:
@@ -23,6 +28,20 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Compute image tag
+        id: meta
+        env:
+          INPUT_TAG: ${{ inputs.image_tag }}
+        run: |
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+            IMAGE_TAG="${GITHUB_REF_NAME}"
+          elif [ -n "${INPUT_TAG}" ]; then
+            IMAGE_TAG="${INPUT_TAG}"
+          else
+            IMAGE_TAG="${GITHUB_SHA::7}"
+          fi
+          echo "image_tag=${IMAGE_TAG}" >> "$GITHUB_OUTPUT"
+
       - name: Set up Java 25
         uses: actions/setup-java@v4
         with:
@@ -35,10 +54,6 @@ jobs:
       - name: Run tests
         run: ./gradlew test --no-daemon
 
-      - name: Compute image tag
-        id: meta
-        run: echo "image_tag=${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
-
       - name: Build and push image to GHCR with Jib
         env:
           IMAGE_TAG: ${{ steps.meta.outputs.image_tag }}
@@ -46,6 +61,7 @@ jobs:
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           ./gradlew jib --no-daemon \
+            -Pversion="${IMAGE_TAG}" \
             -Djib.to.tags="${IMAGE_TAG},latest" \
             -Djib.to.auth.username="${GHCR_USERNAME}" \
             -Djib.to.auth.password="${GHCR_TOKEN}"
