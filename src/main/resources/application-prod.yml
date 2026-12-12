@@ -48,7 +48,7 @@ management:
   endpoints:
     web:
       exposure:
-        include: health, metrics
+        include: health, info, metrics
   metrics:
     tags:
       application: moment-seoul

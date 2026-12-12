@@ -322,6 +322,26 @@ class SecurityConfigTest {
     }
 
     @Test
+    @DisplayName("Actuator info 경로는 인증 토큰 없이 접근할 수 있고 빌드 버전 정보를 반환한다.")
+    void publicEndpoint_actuatorInfo_returnsBuildVersionWithoutToken() throws Exception {
+        // given & when & then
+        mockMvc.perform(get("/actuator/info"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.build.name").value("moment-seoul"))
+                .andExpect(jsonPath("$.build.version").isNotEmpty());
+    }
+
+    @Test
+    @DisplayName("Actuator info 경로에 유효하지 않은 Bearer 토큰 헤더가 포함되어도 401로 차단되지 않는다.")
+    void publicEndpoint_actuatorInfoWithInvalidBearerToken_allowsRequest() throws Exception {
+        // given & when & then
+        mockMvc.perform(get("/actuator/info")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer invalid-or-expired-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.build.version").isNotEmpty());
+    }
+
+    @Test
     @DisplayName("인증 없이 /swagger-ui.html 요청 시 차단되지 않고 Swagger UI로 리다이렉트된다.")
     void swaggerUiHtml_withoutAuthentication_redirectsToSwaggerUi() throws Exception {
         // given & when & then
