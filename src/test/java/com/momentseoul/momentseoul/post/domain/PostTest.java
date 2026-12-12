@@ -87,8 +87,9 @@ class PostTest {
 
     @ParameterizedTest
     @NullAndEmptySource
-    @DisplayName("본문이 null이거나 비어 있으면 INVALID_CONTENT 예외가 발생한다.")
-    void create_nullOrEmptyContent_throwsInvalidContent(String invalidContent) {
+    @ValueSource(strings = {"   ", "\t", "\n"})
+    @DisplayName("본문이 null이거나 비어 있거나 공백만으로 이루어져 있으면 INVALID_CONTENT 예외가 발생한다.")
+    void create_nullOrBlankContent_throwsInvalidContent(String invalidContent) {
         // given & when & then
         assertThatThrownBy(() -> Post.create(WRITER_ID, ResidentType.RESIDENT, POST_ZONE_ID, invalidContent, 37.5558, 126.9105))
                 .isInstanceOf(CoreException.class)
@@ -174,28 +175,6 @@ class PostTest {
 
         // when & then
         assertThat(post.isInZone(OTHER_ZONE_ID)).isFalse();
-    }
-
-    @Test
-    @DisplayName("작성 후 24시간이 지나지 않았으면 작성 제한 기간으로 판정한다.")
-    void isWithinWriteCooldown_before24Hours_returnsTrue() {
-        // given
-        LocalDateTime createdAt = LocalDateTime.of(2026, 12, 11, 12, 0);
-        Post post = createPostCreatedAt(createdAt);
-
-        // when & then
-        assertThat(post.isWithinWriteCooldown(createdAt.plusHours(23).plusMinutes(59))).isTrue();
-    }
-
-    @Test
-    @DisplayName("작성 후 정확히 24시간이 지나면 작성 제한 기간이 끝난 것으로 판정한다.")
-    void isWithinWriteCooldown_exactly24Hours_returnsFalse() {
-        // given
-        LocalDateTime createdAt = LocalDateTime.of(2026, 12, 11, 12, 0);
-        Post post = createPostCreatedAt(createdAt);
-
-        // when & then
-        assertThat(post.isWithinWriteCooldown(createdAt.plusHours(24))).isFalse();
     }
 
     @Test
@@ -353,12 +332,6 @@ class PostTest {
     private Post createDeletedPost(Long postId) {
         Post post = createPersistedPost(postId);
         post.delete(WRITER_ID);
-        return post;
-    }
-
-    private Post createPostCreatedAt(LocalDateTime createdAt) {
-        Post post = createPersistedPost(100L);
-        ReflectionTestUtils.setField(post, "createdAt", createdAt);
         return post;
     }
 }

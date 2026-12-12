@@ -68,10 +68,6 @@ public class Post {
         return this.zoneId.equals(zoneId);
     }
 
-    public boolean isWithinWriteCooldown(LocalDateTime now) {
-        return this.createdAt.plusHours(24).isAfter(now);
-    }
-
     public void update(Long requesterId, Long currentZoneId, String newContent) {
         validateActive();
         validateOwner(requesterId);
@@ -112,7 +108,7 @@ public class Post {
     }
 
     public static void validateContent(String content) {
-        if (content == null) {
+        if (content == null || content.isBlank()) {
             throw new CoreException(PostError.INVALID_CONTENT);
         }
         // codePointCount: 이모지가 포함된 문자열의 정확한 글자 수 카운팅 (이모지 1개 -> length는 2개로 카운팅)
