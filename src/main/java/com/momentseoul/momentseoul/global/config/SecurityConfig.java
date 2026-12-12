@@ -55,7 +55,11 @@ public class SecurityConfig {
                                 "/api/v1/members/check-nickname",
                                 "/api/v1/locations/current",
                                 "/actuator/health",
-                                "/actuator/health/**"
+                                "/actuator/health/**",
+                                "/swagger-ui.html",
+                                "/swagger-ui/**",
+                                "/v3/api-docs/**",
+                                "/v3/api-docs.yaml"
                         ).permitAll()
                         .anyRequest().authenticated()
                 )
@@ -99,7 +103,11 @@ public class SecurityConfig {
                 path.matcher(HttpMethod.POST, "/api/v1/auth/reissue"),
                 path.matcher(HttpMethod.GET, "/api/v1/members/check-email"),
                 path.matcher(HttpMethod.GET, "/actuator/health"),
-                path.matcher(HttpMethod.GET, "/actuator/health/**")
+                path.matcher(HttpMethod.GET, "/actuator/health/**"),
+                path.matcher(HttpMethod.GET, "/swagger-ui.html"),
+                path.matcher(HttpMethod.GET, "/swagger-ui/**"),
+                path.matcher(HttpMethod.GET, "/v3/api-docs/**"),
+                path.matcher(HttpMethod.GET, "/v3/api-docs.yaml")
         ));
 
         return request -> skipTokenResolution.matches(request) ? null : delegate.resolve(request);
