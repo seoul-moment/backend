@@ -1,8 +1,10 @@
 package com.momentseoul.momentseoul.global.config;
 
+import static org.hamcrest.Matchers.containsString;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.options;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.redirectedUrl;
@@ -26,11 +28,13 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.micrometer.metrics.test.autoconfigure.AutoConfigureMetrics;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.oauth2.jose.jws.MacAlgorithm;
 import org.springframework.security.oauth2.jwt.JwsHeader;
@@ -46,6 +50,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 @SpringBootTest
 @AutoConfigureMockMvc
+@AutoConfigureMetrics
 @Import({TestcontainersConfiguration.class, SecurityConfigTest.TestSecurityController.class})
 class SecurityConfigTest {
 
@@ -339,6 +344,37 @@ class SecurityConfigTest {
                         .header(HttpHeaders.AUTHORIZATION, "Bearer invalid-or-expired-token"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.build.version").isNotEmpty());
+    }
+
+    @Test
+    @DisplayName("Actuator prometheus 경로는 인증 토큰 없이 접근할 수 있고 Prometheus 포맷 메트릭을 반환한다.")
+    void publicEndpoint_actuatorPrometheus_returnsPrometheusMetricsWithoutToken() throws Exception {
+        // given & when & then
+        mockMvc.perform(get("/actuator/prometheus"))
+                .andExpect(status().isOk())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.TEXT_PLAIN))
+                .andExpect(content().string(containsString("# TYPE")))
+                .andExpect(content().string(containsString("application=\"moment-seoul\"")));
+    }
+
+    @Test
+    @DisplayName("Actuator prometheus 경로에 유효하지 않은 Bearer 토큰 헤더가 포함되어도 401로 차단되지 않는다.")
+    void publicEndpoint_actuatorPrometheusWithInvalidBearerToken_allowsRequest() throws Exception {
+        // given & when & then
+        mockMvc.perform(get("/actuator/prometheus")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer invalid-or-expired-token"))
+                .andExpect(status().isOk())
+                .andExpect(content().string(containsString("# TYPE")));
+    }
+
+    @Test
+    @DisplayName("인증 없이 Actuator prometheus 경로에 GET 외의 HTTP 메서드로 요청하면 401 상태와 ApiResponse 에러로 거부된다.")
+    void publicEndpoint_actuatorPrometheusPostWithoutAuthentication_returns401ApiResponse() throws Exception {
+        // given & when & then
+        mockMvc.perform(post("/actuator/prometheus"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.result").value("ERROR"))
+                .andExpect(jsonPath("$.error.code").value(CommonError.UNAUTHORIZED.getCode()));
     }
 
     @Test
