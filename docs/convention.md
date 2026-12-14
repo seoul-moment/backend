@@ -110,7 +110,8 @@ public class Member {
 ## 6. Controller 규칙
 
 - Base URL은 `/api/v1`, JSON 필드는 camelCase, 일시는 ISO-8601 KST(`+09:00`) 형식을 사용한다.
-- *(요청/응답 DTO, 검증, Swagger 문서화 등 상세 규칙은 확정 시 추가)*
+- Swagger 문서 어노테이션은 컨트롤러에 직접 달지 않고 `global/swagger/{domain}/{Domain}ControllerDoc` 인터페이스에 작성한 뒤 컨트롤러가 `implements`한다. 상세 규칙은 [`docs/swagger.md`](./swagger.md)를 따른다.
+- *(요청/응답 DTO, 검증 등 상세 규칙은 확정 시 추가)*
 
 ---
 

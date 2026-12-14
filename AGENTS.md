@@ -20,6 +20,7 @@
 - **도메인 명세 (필드·제약조건):** `docs/domain/README.md` (`member.md`, `zone.md`, `post.md`, `comment.md`, `post-like.md`)
 - **코드 컨벤션 (계층별 작성 규칙):** `docs/convention.md`
 - **인증 주체 주입 (`@LoginMemberId` 사용법):** `docs/login-member-id.md`
+- **API 문서화 (SwaggerConfig · ControllerDoc 규칙):** `docs/swagger.md`
 
 ---
 
