@@ -3,25 +3,19 @@ package com.momentseoul.momentseoul.auth.util;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-import com.momentseoul.momentseoul.TestcontainersConfiguration;
 import com.momentseoul.momentseoul.auth.infrastructure.AccessTokenBlacklistRepository;
 import com.momentseoul.momentseoul.auth.jwt.JwtProperties;
 import com.momentseoul.momentseoul.auth.jwt.TokenType;
 import com.momentseoul.momentseoul.support.FixedClockTestConfiguration;
+import com.momentseoul.momentseoul.support.ServiceTest;
 import com.nimbusds.jwt.SignedJWT;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
-import java.util.ArrayList;
-import java.util.List;
 import javax.crypto.spec.SecretKeySpec;
-import org.junit.jupiter.api.AfterEach;
+import lombok.RequiredArgsConstructor;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.context.annotation.Import;
-import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.security.oauth2.jose.jws.MacAlgorithm;
 import org.springframework.security.oauth2.jwt.JwsHeader;
 import org.springframework.security.oauth2.jwt.Jwt;
@@ -31,34 +25,14 @@ import org.springframework.security.oauth2.jwt.JwtEncoderParameters;
 import org.springframework.security.oauth2.jwt.JwtException;
 import org.springframework.security.oauth2.jwt.NimbusJwtEncoder;
 
-@SpringBootTest
-@Import({TestcontainersConfiguration.class, FixedClockTestConfiguration.class})
+@ServiceTest
+@RequiredArgsConstructor
 class JwtTokenProviderTest {
 
-    @Autowired
-    private JwtTokenProvider jwtTokenProvider;
-
-    @Autowired
-    private JwtEncoder jwtEncoder;
-
-    @Autowired
-    private JwtProperties jwtProperties;
-
-    @Autowired
-    private AccessTokenBlacklistRepository blacklistRepository;
-
-    @Autowired
-    private StringRedisTemplate redisTemplate;
-
-    private final List<String> createdKeys = new ArrayList<>();
-
-    @AfterEach
-    void tearDown() {
-        if (!createdKeys.isEmpty()) {
-            redisTemplate.delete(createdKeys);
-            createdKeys.clear();
-        }
-    }
+    private final JwtTokenProvider jwtTokenProvider;
+    private final JwtEncoder jwtEncoder;
+    private final JwtProperties jwtProperties;
+    private final AccessTokenBlacklistRepository blacklistRepository;
 
     @Test
     @DisplayName("Access Token을 발급하면 HS256 서명과 회원 ID, ACCESS 타입, 30분 만료 시각이 담긴다.")
@@ -221,7 +195,6 @@ class JwtTokenProviderTest {
         String accessToken = jwtTokenProvider.issueAccessToken(10L);
         Jwt decoded = jwtTokenProvider.decodeAccessToken(accessToken);
         blacklistRepository.blacklist(decoded.getId(), Duration.ofMinutes(5));
-        createdKeys.add("access-token:blacklist:" + decoded.getId());
 
         // when & then
         assertThatThrownBy(() -> jwtTokenProvider.decodeAccessToken(accessToken))

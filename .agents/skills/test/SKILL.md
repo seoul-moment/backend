@@ -13,8 +13,32 @@ description: >-
 
 - **단위 테스트:** 도메인 규칙, 유효성 검증, 유틸리티 등 외부 인프라 없이 빠르게 검증할 수 있는 핵심 로직은 단위 테스트로 작성한다.
 - **통합 테스트 (Testcontainers):** DB(MySQL 8 공간 쿼리·MyBatis 매퍼), Redis(토큰·블랙리스트·캐시·카운터) 등 인프라 연동이 필요한 기능은 **Testcontainers**로 실제 컨테이너를 띄워 검증한다.
+- **계층별 테스트 어노테이션 (`support` 패키지):** 통합 테스트는 `@SpringBootTest`를 직접 조합하지 않고 계층에 맞는 메타 어노테이션 하나만 붙인다.
+
+  | 테스트 대상 | 어노테이션 | 포함 구성 |
+  | :--- | :--- | :--- |
+  | Domain (도메인 모델·검증) | 없음 (순수 JUnit) | Spring 컨텍스트 없음 |
+  | MyBatis Mapper, Redis Repository | `@RepositoryTest` | `@SpringBootTest`, Testcontainers(MySQL·Redis) |
+  | Service, 비즈니스 컴포넌트 | `@ServiceTest` | 위 구성 + `FixedClockTestConfiguration`(고정 `Clock`) |
+  | Controller, Security 필터 | `@ApiTest` | 위 구성(고정 Clock 제외) + `@AutoConfigureMockMvc` |
+
+  - 공통으로 `@TestConstructor(autowireMode = ALL)`와 `TestDataCleanupListener`(`MERGE_WITH_DEFAULTS`)를 포함한다.
+  - 테스트 전용 설정(`@Import(TestController.class)`, `@AutoConfigureMetrics`, `@Sql` 스키마 등)이 필요하면 계층 어노테이션과 함께 테스트 클래스에 추가한다.
+- **생성자 주입:** `@Autowired` 필드 대신 `private final` 필드와 `@RequiredArgsConstructor`로 빈을 주입받는다.
+
+```java
+@RepositoryTest
+@RequiredArgsConstructor
+class ZoneMapperTest {
+
+    private final ZoneMapper zoneMapper;
+    private final JdbcTemplate jdbcTemplate;
+}
+```
+
 - **`@Transactional` 사용 금지:** 테스트 클래스와 메서드에 `@Transactional`을 붙이지 않는다.
-  - 테스트 롤백에 의존하면 실제 커밋·트랜잭션 경계·지연 동작을 놓칠 수 있으므로, 테스트 데이터 격리는 `@BeforeEach` / `@AfterEach` 등에서 명시적으로 정리한다.
+  - 테스트 롤백에 의존하면 실제 커밋·트랜잭션 경계·지연 동작을 놓칠 수 있다.
+  - 테스트 데이터 격리는 `TestDataCleanupListener`가 담당한다. 테스트 클래스 시작 전과 각 테스트 메서드 종료 후 전체 테이블을 truncate하고, 메서드 종료 후 Redis를 `flushAll`하므로 `@AfterEach`에서 데이터를 수동으로 정리하지 않는다.
 
 ## 2. 네이밍 및 구조 규칙
 
@@ -50,7 +74,8 @@ void createPost_within24HoursInSameZone_throwsException() {
 
 ## 4. 완료 체크리스트
 
-- [ ] 테스트 클래스·메서드에 `@Transactional`이 붙어 있지 않은가?
+- [ ] 통합 테스트에 계층에 맞는 어노테이션(`@RepositoryTest` / `@ServiceTest` / `@ApiTest`)을 사용하고 생성자 주입으로 빈을 받았는가?
+- [ ] 테스트 클래스·메서드에 `@Transactional`이 붙어 있지 않고, `@AfterEach` 수동 데이터 정리 코드가 없는가?
 - [ ] 파일명이 `{ClassName}Test.java`이고, `@DisplayName`(완전한 한국어 문장)과 영어 메서드명 규칙을 지켰는가?
 - [ ] 모든 테스트에 `// given`, `// when`, `// then` (또는 `// when & then`) 주석이 들어 있는가?
 - [ ] 상태 변경 결과를 DB/Redis에서 다시 조회해 검증했는가?

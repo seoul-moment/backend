@@ -118,7 +118,17 @@ public class Member {
 
 상세 실행 및 검증 절차는 [`.agents/skills/test/SKILL.md`](../.agents/skills/test/SKILL.md)를 따른다.
 
+- **계층별 테스트 어노테이션:** 통합 테스트는 `@SpringBootTest`를 직접 조합하지 않고 `support` 패키지의 계층별 메타 어노테이션을 사용한다.
+
+  | 계층 | 어노테이션 | 구성 |
+  | :--- | :--- | :--- |
+  | Domain | 없음 (순수 JUnit) | Spring 컨텍스트 없이 도메인 규칙만 단위 테스트 |
+  | Mapper / Redis Repository | `@RepositoryTest` | `@SpringBootTest` + Testcontainers(MySQL, Redis) |
+  | Service | `@ServiceTest` | `@RepositoryTest` 구성 + `FixedClockTestConfiguration`(고정 `Clock`) |
+  | Controller / Security | `@ApiTest` | `@RepositoryTest` 구성 + `@AutoConfigureMockMvc` |
+
+- **생성자 주입:** 계층별 어노테이션은 `@TestConstructor(autowireMode = ALL)`를 포함하므로 `@Autowired` 필드 대신 `private final` 필드 + `@RequiredArgsConstructor`로 주입받는다.
 - **1테스트 1행위:** 하나의 테스트 메서드는 하나의 정상 또는 실패 시나리오만 검증한다 (여러 메서드의 실패 케이스를 한 테스트에 묶지 않는다).
-- **격리:** 테스트 클래스·메서드에 `@Transactional`을 붙이지 않고, 통합 테스트는 `@BeforeEach` / `@AfterEach`에서 명시적으로 정리한다.
+- **격리:** 테스트 클래스·메서드에 `@Transactional`을 붙이지 않는다. 계층별 어노테이션에 포함된 `TestDataCleanupListener`가 테스트 메서드마다 전체 테이블 truncate와 Redis `flushAll`을 자동 수행하므로 `@AfterEach`에서 데이터를 수동 정리하지 않는다.
 - **네이밍 & 구조:** `{ClassName}Test.java`, `@DisplayName`은 상황과 기대 결과를 담은 완전한 한국어 문장, 메서드명은 영어, `// given` · `// when` · `// then` 주석을 명시한다.
 - **예외 검증:** `CoreException` 타입과 함께 `ErrorCode`를 반드시 검증한다.
