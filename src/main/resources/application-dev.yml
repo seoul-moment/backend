@@ -32,6 +32,12 @@ spring:
     hikari:
       maximum-pool-size: ${HIKARI_MAXIMUM_POOL_SIZE:10}
 
+  sql:
+    init:
+      mode: always
+      schema-locations: classpath:sql/zone-schema.sql
+      data-locations: classpath:sql/zone-data.sql
+
 mybatis:
   mapper-locations: classpath*:mapper/**/*.xml
   configuration:
