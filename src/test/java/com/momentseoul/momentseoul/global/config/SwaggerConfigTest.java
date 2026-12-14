@@ -91,14 +91,15 @@ class SwaggerConfigTest {
     }
 
     @Test
-    @DisplayName("prod 프로필 설정에서는 Swagger UI와 API Docs가 비활성화된다.")
-    void prodProfile_disablesSwaggerUiAndApiDocs() {
+    @DisplayName("prod 프로필 설정에서도 Swagger UI와 API Docs가 활성화되고 인증 유지 옵션이 켜져 있다.")
+    void prodProfile_enablesSwaggerUiAndApiDocs() {
         // given & when
         Properties properties = loadYamlProperties("application-prod.yml");
 
         // then
-        assertThat(properties.getProperty("springdoc.api-docs.enabled")).isEqualTo("false");
-        assertThat(properties.getProperty("springdoc.swagger-ui.enabled")).isEqualTo("false");
+        assertThat(properties.getProperty("springdoc.api-docs.enabled")).isEqualTo("true");
+        assertThat(properties.getProperty("springdoc.swagger-ui.enabled")).isEqualTo("true");
+        assertThat(properties.getProperty("springdoc.swagger-ui.persist-authorization")).isEqualTo("true");
     }
 
     private Properties loadYamlProperties(String fileName) {

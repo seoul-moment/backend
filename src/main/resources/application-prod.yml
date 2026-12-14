@@ -63,6 +63,10 @@ management:
 
 springdoc:
   api-docs:
-    enabled: false
+    enabled: true
   swagger-ui:
-    enabled: false
+    enabled: true
+    persist-authorization: true
+    tags-sorter: alpha
+    operations-sorter: method
+    display-request-duration: true

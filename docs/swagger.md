@@ -3,7 +3,7 @@
 API 문서는 **전역 설정(`SwaggerConfig`)** 과 **컨트롤러별 문서 인터페이스(`{Domain}ControllerDoc`)** 두 곳으로 나눠 관리한다.
 컨트롤러에는 매핑·비즈니스 코드만 두고, Swagger 어노테이션은 모두 Doc 인터페이스에 모은다.
 
-- Swagger UI: `http://localhost:8080/swagger-ui.html` (dev 프로필에서만 활성, prod는 비활성)
+- Swagger UI: 로컬 `http://localhost:8080/swagger-ui.html`, 운영 `https://api.momentseoul.site/swagger-ui.html` (dev·prod 모두 활성, 인증 없이 접근 가능)
 - API 명세(JSON): `/v3/api-docs`
 
 ---
