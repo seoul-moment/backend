@@ -1,13 +1,10 @@
 package com.momentseoul.momentseoul.zone.mapper;
 
-import com.momentseoul.momentseoul.TestcontainersConfiguration;
+import com.momentseoul.momentseoul.support.RepositoryTest;
 import com.momentseoul.momentseoul.zone.domain.Zone;
-import org.junit.jupiter.api.AfterEach;
+import lombok.RequiredArgsConstructor;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.jdbc.Sql;
 
@@ -16,21 +13,13 @@ import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-@SpringBootTest
-@Import(TestcontainersConfiguration.class)
+@RepositoryTest
+@RequiredArgsConstructor
 @Sql(scripts = "/sql/zone-schema.sql", executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS)
 class ZoneMapperTest {
 
-    @Autowired
-    private ZoneMapper zoneMapper;
-
-    @Autowired
-    private JdbcTemplate jdbcTemplate;
-
-    @AfterEach
-    void tearDown() {
-        jdbcTemplate.update("DELETE FROM zone");
-    }
+    private final ZoneMapper zoneMapper;
+    private final JdbcTemplate jdbcTemplate;
 
     @Test
     @DisplayName("좌표가 Zone 경계 내부에 있으면 해당 Zone을 반환한다.")

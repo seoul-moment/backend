@@ -10,29 +10,23 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.redirectedUrl;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-import com.momentseoul.momentseoul.TestcontainersConfiguration;
 import com.momentseoul.momentseoul.auth.infrastructure.AccessTokenBlacklistRepository;
 import com.momentseoul.momentseoul.auth.jwt.TokenType;
 import com.momentseoul.momentseoul.auth.util.JwtTokenProvider;
 import com.momentseoul.momentseoul.auth.util.LoginMemberId;
 import com.momentseoul.momentseoul.global.error.CommonError;
 import com.momentseoul.momentseoul.global.response.ApiResponse;
+import com.momentseoul.momentseoul.support.ApiTest;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
-import java.util.ArrayList;
-import java.util.List;
 import java.util.Map;
 import javax.crypto.spec.SecretKeySpec;
-import org.junit.jupiter.api.AfterEach;
+import lombok.RequiredArgsConstructor;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.micrometer.metrics.test.autoconfigure.AutoConfigureMetrics;
-import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
-import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -48,36 +42,16 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-@SpringBootTest
-@AutoConfigureMockMvc
+@ApiTest
 @AutoConfigureMetrics
-@Import({TestcontainersConfiguration.class, SecurityConfigTest.TestSecurityController.class})
+@Import(SecurityConfigTest.TestSecurityController.class)
+@RequiredArgsConstructor
 class SecurityConfigTest {
 
-    @Autowired
-    private MockMvc mockMvc;
-
-    @Autowired
-    private JwtTokenProvider jwtTokenProvider;
-
-    @Autowired
-    private JwtEncoder jwtEncoder;
-
-    @Autowired
-    private AccessTokenBlacklistRepository blacklistRepository;
-
-    @Autowired
-    private StringRedisTemplate redisTemplate;
-
-    private final List<String> createdKeys = new ArrayList<>();
-
-    @AfterEach
-    void tearDown() {
-        if (!createdKeys.isEmpty()) {
-            redisTemplate.delete(createdKeys);
-            createdKeys.clear();
-        }
-    }
+    private final MockMvc mockMvc;
+    private final JwtTokenProvider jwtTokenProvider;
+    private final JwtEncoder jwtEncoder;
+    private final AccessTokenBlacklistRepository blacklistRepository;
 
     @Test
     @DisplayName("유효한 Access Token으로 보호 경로에 요청하면 인증에 성공하고 @LoginMemberId에 회원 ID가 주입된다.")
@@ -203,7 +177,6 @@ class SecurityConfigTest {
         String accessToken = jwtTokenProvider.issueAccessToken(10L);
         Jwt decoded = jwtTokenProvider.decodeAccessToken(accessToken);
         blacklistRepository.blacklist(decoded.getId(), Duration.ofMinutes(5));
-        createdKeys.add("access-token:blacklist:" + decoded.getId());
 
         // when & then
         mockMvc.perform(get("/api/v1/members/me")
