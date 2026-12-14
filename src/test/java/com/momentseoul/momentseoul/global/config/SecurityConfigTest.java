@@ -368,25 +368,21 @@ class SecurityConfigTest {
     }
 
     @Test
-    @DisplayName("인증 없이 /v3/api-docs 요청 시 JWT 인증과 위치 헤더 스키마가 포함된 OpenAPI 명세를 반환한다.")
-    void apiDocs_withoutAuthentication_returnsOpenApiSpecWithSecuritySchemes() throws Exception {
+    @DisplayName("인증 없이 /v3/api-docs 요청 시 JWT 인증 스키마와 서버 정보가 포함된 OpenAPI 명세를 반환한다.")
+    void apiDocs_withoutAuthentication_returnsOpenApiSpecWithJwtSecurityScheme() throws Exception {
         // given & when & then
         mockMvc.perform(get("/v3/api-docs"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.info.title").value("Moment Seoul API"))
                 .andExpect(jsonPath("$.info.version").value("v1"))
-                .andExpect(jsonPath("$.components.securitySchemes.bearerAuth.type").value("http"))
-                .andExpect(jsonPath("$.components.securitySchemes.bearerAuth.scheme").value("bearer"))
-                .andExpect(jsonPath("$.components.securitySchemes.bearerAuth.bearerFormat").value("JWT"))
-                .andExpect(jsonPath("$.components.securitySchemes.latitudeHeader.type").value("apiKey"))
-                .andExpect(jsonPath("$.components.securitySchemes.latitudeHeader.in").value("header"))
-                .andExpect(jsonPath("$.components.securitySchemes.latitudeHeader.name").value("X-Latitude"))
-                .andExpect(jsonPath("$.components.securitySchemes.longitudeHeader.type").value("apiKey"))
-                .andExpect(jsonPath("$.components.securitySchemes.longitudeHeader.in").value("header"))
-                .andExpect(jsonPath("$.components.securitySchemes.longitudeHeader.name").value("X-Longitude"))
-                .andExpect(jsonPath("$.security[0].bearerAuth").isArray())
-                .andExpect(jsonPath("$.security[0].latitudeHeader").isArray())
-                .andExpect(jsonPath("$.security[0].longitudeHeader").isArray());
+                .andExpect(jsonPath("$.components.securitySchemes.JWT.type").value("http"))
+                .andExpect(jsonPath("$.components.securitySchemes.JWT.scheme").value("bearer"))
+                .andExpect(jsonPath("$.components.securitySchemes.JWT.bearerFormat").value("JWT"))
+                .andExpect(jsonPath("$.components.securitySchemes.latitudeHeader").doesNotExist())
+                .andExpect(jsonPath("$.components.securitySchemes.longitudeHeader").doesNotExist())
+                .andExpect(jsonPath("$.security[0].JWT").isArray())
+                .andExpect(jsonPath("$.servers[0].url").value("http://localhost:8080"))
+                .andExpect(jsonPath("$.servers[1].url").value("https://api.momentseoul.site"));
     }
 
     @Test
