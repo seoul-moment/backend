@@ -27,8 +27,10 @@ API 문서는 **전역 설정(`SwaggerConfig`)** 과 **컨트롤러별 문서 �
   - Controller에는 `@RestController`, `@GetMapping` 같은 매핑 어노테이션과 `@Valid`, `@RequestBody`, `@PathVariable`, `@LoginMemberId` 등 바인딩 어노테이션을 둔다.
   - Doc 인터페이스에는 `@Tag`, `@Operation`, `@ApiResponses`, `@Parameter` 같은 문서 어노테이션만 둔다.
   - Controller는 Doc을 `implements`하고, 메서드 시그니처를 Doc과 일치시킨다.
-- **응답 스키마:** 응답은 공통 `ApiResponse<T>`이므로 성공 응답은 `content`를 생략해 springdoc이 반환 타입에서 추론하게 한다.
-  실패 응답의 `description`에는 발생 가능한 에러 코드(`P_003` 등)와 사유를 적는다.
+- **응답 스키마:**
+  - 성공 응답(`200`)은 `@ApiResponse(responseCode = "200", description = "...")`에서 `content`를 생략해 springdoc이 반환 타입(`ApiResponse<T>`)에서 스키마를 자동 추론하게 한다.
+  - 실패 응답(`400`, `401`, `403`, `404`, `500` 등)은 `@ApiResponse`에 `@ExampleObject`를 수동 작성하지 않고 **`@ApiErrorCodes`**에 발생 가능한 `ErrorCode` Enum을 선언한다 (`ApiErrorCodeOperationCustomizer`가 HTTP 상태코드별 그룹핑과 `ApiResponse.error(...)` JSON 예시를 자동 생성한다).
+  - 새 도메인 `ErrorCode` Enum이 추가되면 `global/swagger/ApiErrorCodes`에 해당 Enum 배열 속성(예: `AiError[] ai() default {};`)을 한 줄 추가한다 (`OperationCustomizer` 수정 불필요).
 - **이름 충돌:** Swagger의 `@ApiResponse` 어노테이션과 우리 `global.response.ApiResponse` 클래스는 이름이 같다.
   Doc 인터페이스에서는 Swagger 어노테이션을 import하고, 반환 타입의 `ApiResponse`는 FQCN으로 적는다.
 - **인증이 필요 없는 공개 API:** `@SecurityRequirements()`(빈 값)를 붙여 전역 JWT 요구사항을 해제한다.
@@ -51,11 +53,11 @@ public interface PostControllerDoc {
             @Parameter(in = ParameterIn.HEADER, name = "X-Longitude", required = true,
                     description = "현재 위치 경도", example = "127.0276", schema = @Schema(type = "number"))
     })
-    @ApiResponses({
-            @ApiResponse(responseCode = "200", description = "게시글 상세 조회 성공"),
-            @ApiResponse(responseCode = "403", description = "P_005 - 현재 위치의 Zone에 속한 게시글이 아님"),
-            @ApiResponse(responseCode = "404", description = "P_003 - 게시글을 찾을 수 없음")
-    })
+    @ApiResponse(responseCode = "200", description = "게시글 상세 조회 성공")
+    @ApiErrorCodes(
+            post = {PostError.ZONE_MISMATCH, PostError.NOT_FOUND},
+            common = {CommonError.UNAUTHORIZED}
+    )
     com.momentseoul.momentseoul.global.response.ApiResponse<PostDetailResponse> getPost(
             @Parameter(hidden = true) Long memberId,
             @Parameter(description = "조회할 게시글 ID", example = "1", required = true) Long postId
