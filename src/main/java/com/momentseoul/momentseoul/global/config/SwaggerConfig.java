@@ -1,5 +1,6 @@
 package com.momentseoul.momentseoul.global.config;
 
+import com.momentseoul.momentseoul.global.swagger.ApiErrorCodeOperationCustomizer;
 import io.swagger.v3.oas.models.Components;
 import io.swagger.v3.oas.models.OpenAPI;
 import io.swagger.v3.oas.models.info.Info;
@@ -8,6 +9,7 @@ import io.swagger.v3.oas.models.security.SecurityScheme;
 import io.swagger.v3.oas.models.servers.Server;
 import io.swagger.v3.oas.models.tags.Tag;
 import java.util.List;
+import org.springdoc.core.customizers.OperationCustomizer;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -30,6 +32,11 @@ public class SwaggerConfig {
                 .info(createApiInfo())
                 .servers(createServers())
                 .tags(createTags());
+    }
+
+    @Bean
+    public OperationCustomizer apiErrorCodeOperationCustomizer() {
+        return new ApiErrorCodeOperationCustomizer();
     }
 
     /**
