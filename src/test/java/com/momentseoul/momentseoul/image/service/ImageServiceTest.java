@@ -36,8 +36,8 @@ class ImageServiceTest {
     }
 
     @Test
-    @DisplayName("유효한 JPEG 이미지를 업로드하면 SeaweedFS에 image/jpeg로 저장되고 검증 가능한 공개 URL을 반환한다.")
-    void uploadImage_validJpeg_uploadsToSeaweedFsAndReturnsPublicUrl() {
+    @DisplayName("유효한 JPEG 이미지를 업로드하면 S3 저장소에 image/jpeg로 저장되고 검증 가능한 공개 URL을 반환한다.")
+    void uploadImage_validJpeg_uploadsToStorageAndReturnsPublicUrl() {
         // given
         byte[] jpegBytes = new byte[]{(byte) 0xFF, (byte) 0xD8, (byte) 0xFF, (byte) 0xE0, 0x00, 0x10, 0x4A, 0x46};
         MockMultipartFile file = new MockMultipartFile("file", "photo.jpg", "application/octet-stream", jpegBytes);
@@ -58,8 +58,8 @@ class ImageServiceTest {
     }
 
     @Test
-    @DisplayName("유효한 PNG 이미지를 업로드하면 SeaweedFS에 image/png로 저장되고 공개 URL을 반환한다.")
-    void uploadImage_validPng_uploadsToSeaweedFsAndReturnsPublicUrl() {
+    @DisplayName("유효한 PNG 이미지를 업로드하면 S3 저장소에 image/png로 저장되고 공개 URL을 반환한다.")
+    void uploadImage_validPng_uploadsToStorageAndReturnsPublicUrl() {
         // given
         byte[] pngBytes = new byte[]{(byte) 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00};
         MockMultipartFile file = new MockMultipartFile("file", null, null, pngBytes);
@@ -80,8 +80,8 @@ class ImageServiceTest {
     }
 
     @Test
-    @DisplayName("유효한 WEBP 이미지를 업로드하면 SeaweedFS에 image/webp로 저장되고 공개 URL을 반환한다.")
-    void uploadImage_validWebp_uploadsToSeaweedFsAndReturnsPublicUrl() {
+    @DisplayName("유효한 WEBP 이미지를 업로드하면 S3 저장소에 image/webp로 저장되고 공개 URL을 반환한다.")
+    void uploadImage_validWebp_uploadsToStorageAndReturnsPublicUrl() {
         // given
         byte[] webpBytes = new byte[]{
                 'R', 'I', 'F', 'F',
@@ -117,6 +117,30 @@ class ImageServiceTest {
                 .isInstanceOf(CoreException.class)
                 .extracting(e -> ((CoreException) e).getErrorCode())
                 .isEqualTo(ImageError.EMPTY_FILE);
+    }
+
+    @Test
+    @DisplayName("정확히 10MB 크기의 유효한 이미지를 업로드하면 정상적으로 저장되고 공개 URL을 반환한다.")
+    void uploadImage_exact10Mb_uploadsSuccessfully() {
+        // given
+        byte[] exact10Mb = new byte[10 * 1024 * 1024];
+        exact10Mb[0] = (byte) 0xFF;
+        exact10Mb[1] = (byte) 0xD8;
+        exact10Mb[2] = (byte) 0xFF;
+        MockMultipartFile file = new MockMultipartFile("file", "exact-10mb.jpg", "image/jpeg", exact10Mb);
+
+        // when
+        String imageUrl = imageService.uploadImage(file);
+
+        // then
+        assertThat(imageUrlValidator.isValid(imageUrl)).isTrue();
+
+        String key = extractKey(imageUrl);
+        ResponseBytes<GetObjectResponse> stored = s3Client.getObjectAsBytes(
+                GetObjectRequest.builder().bucket(storageProperties.bucket()).key(key).build()
+        );
+        assertThat(stored.response().contentType()).isEqualTo("image/jpeg");
+        assertThat(stored.response().contentLength()).isEqualTo((long) exact10Mb.length);
     }
 
     @Test

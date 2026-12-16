@@ -46,7 +46,7 @@ class ImageControllerTest {
     }
 
     @Test
-    @DisplayName("인증된 사용자가 유효한 이미지를 업로드하면 200 OK와 공개 이미지 URL을 반환하고 SeaweedFS에 저장된다.")
+    @DisplayName("인증된 사용자가 유효한 이미지를 업로드하면 200 OK와 공개 이미지 URL을 반환하고 S3 저장소에 저장된다.")
     void uploadImage_authenticatedValidJpeg_returnsPublicImageUrl() throws Exception {
         // given
         String accessToken = jwtTokenProvider.issueAccessToken(1L);
@@ -124,6 +124,40 @@ class ImageControllerTest {
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.result").value("ERROR"))
                 .andExpect(jsonPath("$.error.code").value(ImageError.UNSUPPORTED_FORMAT.getCode()));
+    }
+
+    @Test
+    @DisplayName("10MB를 초과하는 이미지를 업로드하면 400 상태와 FILE_SIZE_EXCEEDED 에러를 반환한다.")
+    void uploadImage_exceeding10Mb_returns400FileSizeExceeded() throws Exception {
+        // given
+        String accessToken = jwtTokenProvider.issueAccessToken(1L);
+        byte[] oversized = new byte[(10 * 1024 * 1024) + 1];
+        oversized[0] = (byte) 0xFF;
+        oversized[1] = (byte) 0xD8;
+        oversized[2] = (byte) 0xFF;
+        MockMultipartFile file = new MockMultipartFile("file", "large.jpg", "image/jpeg", oversized);
+
+        // when & then
+        mockMvc.perform(multipart("/api/v1/images")
+                        .file(file)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.result").value("ERROR"))
+                .andExpect(jsonPath("$.error.code").value(ImageError.FILE_SIZE_EXCEEDED.getCode()));
+    }
+
+    @Test
+    @DisplayName("file 파트 없이 업로드 요청을 보내면 400 상태와 INVALID_REQUEST 에러를 반환한다.")
+    void uploadImage_missingFilePart_returns400InvalidRequest() throws Exception {
+        // given
+        String accessToken = jwtTokenProvider.issueAccessToken(1L);
+
+        // when & then
+        mockMvc.perform(multipart("/api/v1/images")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.result").value("ERROR"))
+                .andExpect(jsonPath("$.error.code").value(CommonError.INVALID_REQUEST.getCode()));
     }
 
     @Test

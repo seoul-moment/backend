@@ -80,4 +80,38 @@ class StoragePropertiesTest {
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("storage.bucket");
     }
+
+    @Test
+    @DisplayName("publicUrl에 http 또는 https 스킴이 없으면 IllegalArgumentException이 발생한다.")
+    void create_publicUrlWithoutHttpScheme_throwsIllegalArgumentException() {
+        // given & when & then
+        assertThatThrownBy(() -> new StorageProperties(
+                "http://seaweedfs:8333",
+                "images.momentseoul.site",
+                "moment-seoul-images",
+                "us-east-1",
+                "access",
+                "secret",
+                null
+        ))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("storage.public-url");
+    }
+
+    @Test
+    @DisplayName("endpoint가 올바른 URL 형식이 아니면 IllegalArgumentException이 발생한다.")
+    void create_malformedEndpoint_throwsIllegalArgumentException() {
+        // given & when & then
+        assertThatThrownBy(() -> new StorageProperties(
+                "http://bad host:8333",
+                "https://images.momentseoul.site",
+                "moment-seoul-images",
+                "us-east-1",
+                "access",
+                "secret",
+                null
+        ))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("storage.endpoint");
+    }
 }
