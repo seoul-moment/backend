@@ -127,12 +127,16 @@ class ImageControllerTest {
     }
 
     @Test
-    @DisplayName("OpenAPI 명세(/v3/api-docs)에 이미지 업로드 API가 Images 태그로 문서화된다.")
+    @DisplayName("OpenAPI 명세(/v3/api-docs)에 이미지 업로드 API가 Images 태그와 에러 예시 응답으로 문서화된다.")
     void apiDocs_includesImageUploadEndpointUnderImagesTag() throws Exception {
         // given & when & then
         mockMvc.perform(get("/v3/api-docs"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.paths['/api/v1/images'].post.tags[0]").value("Images"))
-                .andExpect(jsonPath("$.paths['/api/v1/images'].post.summary").value("이미지 업로드"));
+                .andExpect(jsonPath("$.paths['/api/v1/images'].post.summary").value("이미지 업로드"))
+                .andExpect(jsonPath("$.paths['/api/v1/images'].post.responses['200'].content['application/json']").exists())
+                .andExpect(jsonPath("$.paths['/api/v1/images'].post.responses['400'].content['application/json'].examples['빈 파일 (I_001)']").exists())
+                .andExpect(jsonPath("$.paths['/api/v1/images'].post.responses['401'].content['application/json'].examples['인증 필요 (G_004)']").exists())
+                .andExpect(jsonPath("$.paths['/api/v1/images'].post.responses['500'].content['application/json'].examples['업로드 실패 (I_004)']").exists());
     }
 }
