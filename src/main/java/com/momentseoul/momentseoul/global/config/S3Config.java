@@ -24,6 +24,8 @@ import software.amazon.awssdk.services.s3.S3ClientBuilder;
 import software.amazon.awssdk.services.s3.model.BucketAlreadyExistsException;
 import software.amazon.awssdk.services.s3.model.BucketAlreadyOwnedByYouException;
 import software.amazon.awssdk.services.s3.model.CreateBucketRequest;
+import software.amazon.awssdk.services.s3.model.DeletePublicAccessBlockRequest;
+import software.amazon.awssdk.services.s3.model.PutBucketPolicyRequest;
 
 @Slf4j
 @Configuration
@@ -49,7 +51,7 @@ public class S3Config {
         return builder.build();
     }
 
-    // 로컬에서 앱 기동 시 버킷을 자동 생성 (운영에서는 미사용)
+    // 로컬에서 앱 기동 시 버킷 및 공개 읽기 정책을 자동 구성 (운영에서는 미사용)
     @Bean
     @Profile("dev")
     public ApplicationRunner localS3BucketInitializer(S3Client s3Client) {
@@ -61,12 +63,34 @@ public class S3Config {
 
             String bucket = storageProperties.bucket();
             try {
-                s3Client.createBucket(CreateBucketRequest.builder().bucket(bucket).build());
-                log.info("로컬 S3 버킷이 자동 생성되었습니다: {}", bucket);
-            } catch (BucketAlreadyExistsException | BucketAlreadyOwnedByYouException e) {
-                log.debug("로컬 S3 버킷이 이미 존재합니다: {}", bucket);
+                try {
+                    s3Client.createBucket(CreateBucketRequest.builder().bucket(bucket).build());
+                    log.info("로컬 S3 버킷이 자동 생성되었습니다: {}", bucket);
+                } catch (BucketAlreadyExistsException | BucketAlreadyOwnedByYouException e) {
+                    log.debug("로컬 S3 버킷이 이미 존재합니다: {}", bucket);
+                }
+
+                s3Client.deletePublicAccessBlock(DeletePublicAccessBlockRequest.builder().bucket(bucket).build());
+                String publicReadPolicy = """
+                        {
+                          "Version": "2012-10-17",
+                          "Statement": [
+                            {
+                              "Effect": "Allow",
+                              "Principal": "*",
+                              "Action": "s3:GetObject",
+                              "Resource": "arn:aws:s3:::%s/*"
+                            }
+                          ]
+                        }
+                        """.formatted(bucket);
+                s3Client.putBucketPolicy(PutBucketPolicyRequest.builder()
+                        .bucket(bucket)
+                        .policy(publicReadPolicy)
+                        .build());
+                log.info("로컬 S3 버킷 공개 읽기 정책이 적용되었습니다: {}", bucket);
             } catch (Exception e) {
-                log.warn("로컬 S3 버킷 자동 생성을 건너뜁니다 (bucket={}): {}", bucket, e.getMessage());
+                log.warn("로컬 S3 버킷 자동 초기화를 건너뜁니다 (bucket={}): {}", bucket, e.getMessage());
             }
         };
     }
