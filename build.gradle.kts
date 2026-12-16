@@ -41,6 +41,10 @@ dependencies {
     runtimeOnly("com.mysql:mysql-connector-j")
     implementation("org.springframework.boot:spring-boot-starter-data-redis")
 
+    // Storage
+    implementation(platform("software.amazon.awssdk:bom:2.60.4"))
+    implementation("software.amazon.awssdk:s3")
+
     // Docs
     implementation("org.springdoc:springdoc-openapi-starter-webmvc-ui:3.0.3")
 
