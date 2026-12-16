@@ -2,39 +2,21 @@ package com.momentseoul.momentseoul.auth.infrastructure;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import com.momentseoul.momentseoul.TestcontainersConfiguration;
+import com.momentseoul.momentseoul.support.RepositoryTest;
 import java.time.Duration;
-import java.util.ArrayList;
-import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
-import org.junit.jupiter.api.AfterEach;
+import lombok.RequiredArgsConstructor;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.context.annotation.Import;
 import org.springframework.data.redis.core.StringRedisTemplate;
 
-@SpringBootTest
-@Import(TestcontainersConfiguration.class)
+@RepositoryTest
+@RequiredArgsConstructor
 class AccessTokenBlacklistRepositoryTest {
 
-    @Autowired
-    private AccessTokenBlacklistRepository blacklistRepository;
-
-    @Autowired
-    private StringRedisTemplate redisTemplate;
-
-    private final List<String> createdKeys = new ArrayList<>();
-
-    @AfterEach
-    void tearDown() {
-        if (!createdKeys.isEmpty()) {
-            redisTemplate.delete(createdKeys);
-            createdKeys.clear();
-        }
-    }
+    private final AccessTokenBlacklistRepository blacklistRepository;
+    private final StringRedisTemplate redisTemplate;
 
     @Test
     @DisplayName("토큰 jti를 TTL과 함께 블랙리스트에 등록하면 Redis에 저장되고 조회 시 true를 반환한다.")
@@ -42,7 +24,6 @@ class AccessTokenBlacklistRepositoryTest {
         // given
         String jti = UUID.randomUUID().toString();
         String redisKey = "access-token:blacklist:" + jti;
-        createdKeys.add(redisKey);
 
         // when
         blacklistRepository.blacklist(jti, Duration.ofMinutes(5));
@@ -73,7 +54,6 @@ class AccessTokenBlacklistRepositoryTest {
         // given
         String jti = UUID.randomUUID().toString();
         String redisKey = "access-token:blacklist:" + jti;
-        createdKeys.add(redisKey);
 
         // when
         blacklistRepository.blacklist(jti, Duration.ZERO);

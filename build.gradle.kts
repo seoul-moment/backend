@@ -26,6 +26,8 @@ repositories {
 }
 
 extra["springAiVersion"] = "2.0.3"
+extra["httpclient5.version"] = "5.6.4"
+extra["httpcore5.version"] = "5.4.3"
 
 dependencies {
     // Web
@@ -40,6 +42,11 @@ dependencies {
     implementation("org.mybatis.spring.boot:mybatis-spring-boot-starter:4.0.1")
     runtimeOnly("com.mysql:mysql-connector-j")
     implementation("org.springframework.boot:spring-boot-starter-data-redis")
+
+    // Storage
+    implementation(platform("software.amazon.awssdk:bom:2.60.4"))
+    implementation("software.amazon.awssdk:s3")
+    implementation("software.amazon.awssdk:apache5-client")
 
     // Docs
     implementation("org.springdoc:springdoc-openapi-starter-webmvc-ui:3.0.3")

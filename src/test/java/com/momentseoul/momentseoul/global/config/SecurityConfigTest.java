@@ -10,29 +10,23 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.redirectedUrl;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-import com.momentseoul.momentseoul.TestcontainersConfiguration;
 import com.momentseoul.momentseoul.auth.infrastructure.AccessTokenBlacklistRepository;
 import com.momentseoul.momentseoul.auth.jwt.TokenType;
 import com.momentseoul.momentseoul.auth.util.JwtTokenProvider;
 import com.momentseoul.momentseoul.auth.util.LoginMemberId;
 import com.momentseoul.momentseoul.global.error.CommonError;
 import com.momentseoul.momentseoul.global.response.ApiResponse;
+import com.momentseoul.momentseoul.support.ApiTest;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
-import java.util.ArrayList;
-import java.util.List;
 import java.util.Map;
 import javax.crypto.spec.SecretKeySpec;
-import org.junit.jupiter.api.AfterEach;
+import lombok.RequiredArgsConstructor;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.micrometer.metrics.test.autoconfigure.AutoConfigureMetrics;
-import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
-import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -48,36 +42,16 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-@SpringBootTest
-@AutoConfigureMockMvc
+@ApiTest
 @AutoConfigureMetrics
-@Import({TestcontainersConfiguration.class, SecurityConfigTest.TestSecurityController.class})
+@Import(SecurityConfigTest.TestSecurityController.class)
+@RequiredArgsConstructor
 class SecurityConfigTest {
 
-    @Autowired
-    private MockMvc mockMvc;
-
-    @Autowired
-    private JwtTokenProvider jwtTokenProvider;
-
-    @Autowired
-    private JwtEncoder jwtEncoder;
-
-    @Autowired
-    private AccessTokenBlacklistRepository blacklistRepository;
-
-    @Autowired
-    private StringRedisTemplate redisTemplate;
-
-    private final List<String> createdKeys = new ArrayList<>();
-
-    @AfterEach
-    void tearDown() {
-        if (!createdKeys.isEmpty()) {
-            redisTemplate.delete(createdKeys);
-            createdKeys.clear();
-        }
-    }
+    private final MockMvc mockMvc;
+    private final JwtTokenProvider jwtTokenProvider;
+    private final JwtEncoder jwtEncoder;
+    private final AccessTokenBlacklistRepository blacklistRepository;
 
     @Test
     @DisplayName("유효한 Access Token으로 보호 경로에 요청하면 인증에 성공하고 @LoginMemberId에 회원 ID가 주입된다.")
@@ -203,7 +177,6 @@ class SecurityConfigTest {
         String accessToken = jwtTokenProvider.issueAccessToken(10L);
         Jwt decoded = jwtTokenProvider.decodeAccessToken(accessToken);
         blacklistRepository.blacklist(decoded.getId(), Duration.ofMinutes(5));
-        createdKeys.add("access-token:blacklist:" + decoded.getId());
 
         // when & then
         mockMvc.perform(get("/api/v1/members/me")
@@ -395,25 +368,21 @@ class SecurityConfigTest {
     }
 
     @Test
-    @DisplayName("인증 없이 /v3/api-docs 요청 시 JWT 인증과 위치 헤더 스키마가 포함된 OpenAPI 명세를 반환한다.")
-    void apiDocs_withoutAuthentication_returnsOpenApiSpecWithSecuritySchemes() throws Exception {
+    @DisplayName("인증 없이 /v3/api-docs 요청 시 JWT 인증 스키마와 서버 정보가 포함된 OpenAPI 명세를 반환한다.")
+    void apiDocs_withoutAuthentication_returnsOpenApiSpecWithJwtSecurityScheme() throws Exception {
         // given & when & then
         mockMvc.perform(get("/v3/api-docs"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.info.title").value("Moment Seoul API"))
                 .andExpect(jsonPath("$.info.version").value("v1"))
-                .andExpect(jsonPath("$.components.securitySchemes.bearerAuth.type").value("http"))
-                .andExpect(jsonPath("$.components.securitySchemes.bearerAuth.scheme").value("bearer"))
-                .andExpect(jsonPath("$.components.securitySchemes.bearerAuth.bearerFormat").value("JWT"))
-                .andExpect(jsonPath("$.components.securitySchemes.latitudeHeader.type").value("apiKey"))
-                .andExpect(jsonPath("$.components.securitySchemes.latitudeHeader.in").value("header"))
-                .andExpect(jsonPath("$.components.securitySchemes.latitudeHeader.name").value("X-Latitude"))
-                .andExpect(jsonPath("$.components.securitySchemes.longitudeHeader.type").value("apiKey"))
-                .andExpect(jsonPath("$.components.securitySchemes.longitudeHeader.in").value("header"))
-                .andExpect(jsonPath("$.components.securitySchemes.longitudeHeader.name").value("X-Longitude"))
-                .andExpect(jsonPath("$.security[0].bearerAuth").isArray())
-                .andExpect(jsonPath("$.security[0].latitudeHeader").isArray())
-                .andExpect(jsonPath("$.security[0].longitudeHeader").isArray());
+                .andExpect(jsonPath("$.components.securitySchemes.JWT.type").value("http"))
+                .andExpect(jsonPath("$.components.securitySchemes.JWT.scheme").value("bearer"))
+                .andExpect(jsonPath("$.components.securitySchemes.JWT.bearerFormat").value("JWT"))
+                .andExpect(jsonPath("$.components.securitySchemes.latitudeHeader").doesNotExist())
+                .andExpect(jsonPath("$.components.securitySchemes.longitudeHeader").doesNotExist())
+                .andExpect(jsonPath("$.security[0].JWT").isArray())
+                .andExpect(jsonPath("$.servers[0].url").value("http://localhost:8080"))
+                .andExpect(jsonPath("$.servers[1].url").value("https://api.momentseoul.site"));
     }
 
     @Test

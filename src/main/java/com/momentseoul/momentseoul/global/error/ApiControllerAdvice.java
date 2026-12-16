@@ -1,6 +1,7 @@
 package com.momentseoul.momentseoul.global.error;
 
 import com.momentseoul.momentseoul.global.response.ApiResponse;
+import com.momentseoul.momentseoul.image.exception.ImageError;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.stream.Collectors;
@@ -14,6 +15,7 @@ import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.context.request.WebRequest;
+import org.springframework.web.multipart.MaxUploadSizeExceededException;
 import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExceptionHandler;
 
 @Slf4j
@@ -61,6 +63,21 @@ public class ApiControllerAdvice extends ResponseEntityExceptionHandler {
                         LinkedHashMap::new
                 ));
         return handleExceptionInternal(ex, fieldErrors, headers, status, request);
+    }
+
+    @Override
+    protected ResponseEntity<Object> handleMaxUploadSizeExceededException(
+            MaxUploadSizeExceededException ex,
+            HttpHeaders headers,
+            HttpStatusCode status,
+            WebRequest request
+    ) {
+        log.info("MaxUploadSizeExceededException : {}", ex.getMessage());
+        return new ResponseEntity<>(
+                ApiResponse.error(ImageError.FILE_SIZE_EXCEEDED),
+                headers,
+                ImageError.FILE_SIZE_EXCEEDED.getStatus()
+        );
     }
 
     @Override

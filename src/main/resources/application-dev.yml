@@ -19,6 +19,11 @@ spring:
   jackson:
     time-zone: Asia/Seoul
 
+  servlet:
+    multipart:
+      max-file-size: 15MB
+      max-request-size: 20MB
+
   data:
     redis:
       host: ${REDIS_HOST:localhost}
@@ -31,6 +36,17 @@ spring:
     driver-class-name: com.mysql.cj.jdbc.Driver
     hikari:
       maximum-pool-size: ${HIKARI_MAXIMUM_POOL_SIZE:10}
+
+  sql:
+    init:
+      mode: always
+      schema-locations:
+        - classpath:sql/zone-schema.sql
+        - classpath:sql/member-schema.sql
+        - classpath:sql/post-schema.sql
+        - classpath:sql/comment-schema.sql
+        - classpath:sql/post-like-schema.sql
+      data-locations: classpath:sql/zone-data.sql
 
 mybatis:
   mapper-locations: classpath*:mapper/**/*.xml
@@ -46,6 +62,15 @@ jwt:
   secret: ${JWT_SECRET}
   access-token-validity: 30m
   refresh-token-validity: 14d
+
+storage:
+  endpoint: ${STORAGE_ENDPOINT:https://127.0.0.1:9297}
+  public-url: ${STORAGE_PUBLIC_URL:https://127.0.0.1:9297}
+  bucket: ${STORAGE_BUCKET:moment-seoul-images}
+  region: ${STORAGE_REGION:us-east-1}
+  access-key: ${STORAGE_ACCESS_KEY:test}
+  secret-key: ${STORAGE_SECRET_KEY:test}
+  trust-store-path: ${STORAGE_TRUST_STORE_PATH:./.aws-emulator/9297/truststore.p12}
 
 management:
   endpoints:

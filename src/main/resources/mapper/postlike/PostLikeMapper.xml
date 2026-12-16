@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.momentseoul.momentseoul.postlike.mapper.PostLikeMapper">
+
+    <insert id="save" useGeneratedKeys="true" keyProperty="postLikeId">
+        INSERT INTO post_like (post_id, member_id, created_at)
+        VALUES (#{postId}, #{memberId}, #{createdAt})
+    </insert>
+
+    <delete id="deleteByPostIdAndMemberId">
+        DELETE FROM post_like
+        WHERE post_id = #{postId}
+        AND member_id = #{memberId}
+    </delete>
+
+    <select id="existsByPostIdAndMemberId" resultType="boolean">
+        SELECT EXISTS (
+        SELECT 1
+        FROM post_like
+        WHERE post_id = #{postId}
+        AND member_id = #{memberId}
+        )
+    </select>
+
+    <select id="countByPostId" resultType="long">
+        SELECT COUNT(*)
+        FROM post_like
+        WHERE post_id = #{postId}
+    </select>
+
+    <delete id="deleteAllByMemberId">
+        DELETE FROM post_like
+        WHERE member_id = #{memberId}
+    </delete>
+
+</mapper>
