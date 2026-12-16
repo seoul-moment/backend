@@ -35,7 +35,12 @@ spring:
   sql:
     init:
       mode: always
-      schema-locations: classpath:sql/zone-schema.sql
+      schema-locations:
+        - classpath:sql/zone-schema.sql
+        - classpath:sql/member-schema.sql
+        - classpath:sql/post-schema.sql
+        - classpath:sql/comment-schema.sql
+        - classpath:sql/post-like-schema.sql
       data-locations: classpath:sql/zone-data.sql
 
 mybatis:
