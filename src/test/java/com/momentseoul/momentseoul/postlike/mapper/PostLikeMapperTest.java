@@ -12,7 +12,6 @@ import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.jdbc.support.KeyHolder;
-import org.springframework.test.context.jdbc.Sql;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.sql.PreparedStatement;
@@ -24,10 +23,6 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 @RepositoryTest
 @RequiredArgsConstructor
-@Sql(
-        scripts = {"/sql/zone-schema.sql", "/sql/post-like-test-schema.sql"},
-        executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS
-)
 class PostLikeMapperTest {
 
     private final PostLikeMapper postLikeMapper;
