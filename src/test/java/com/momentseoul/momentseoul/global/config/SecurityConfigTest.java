@@ -252,7 +252,8 @@ class SecurityConfigTest {
     @DisplayName("이메일 중복 확인 경로는 인증 토큰 없이 접근할 수 있다.")
     void publicEndpoint_checkEmail_allowsWithoutToken() throws Exception {
         // given & when & then
-        mockMvc.perform(get("/api/v1/members/check-email"))
+        mockMvc.perform(get("/api/v1/members/check-email")
+                        .param("email", "user@example.com"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.result").value("SUCCESS"));
     }
@@ -261,7 +262,8 @@ class SecurityConfigTest {
     @DisplayName("닉네임 중복 확인 경로는 인증 토큰 없이 접근할 수 있다.")
     void publicEndpoint_checkNickname_allowsWithoutToken() throws Exception {
         // given & when & then
-        mockMvc.perform(get("/api/v1/members/check-nickname"))
+        mockMvc.perform(get("/api/v1/members/check-nickname")
+                        .param("nickname", "user"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.result").value("SUCCESS"));
     }
@@ -448,16 +450,6 @@ class SecurityConfigTest {
 
         @PostMapping("/api/v1/auth/reissue")
         ApiResponse<Void> reissue() {
-            return ApiResponse.success();
-        }
-
-        @GetMapping("/api/v1/members/check-email")
-        ApiResponse<Void> checkEmail() {
-            return ApiResponse.success();
-        }
-
-        @GetMapping("/api/v1/members/check-nickname")
-        ApiResponse<Void> checkNickname() {
             return ApiResponse.success();
         }
 
