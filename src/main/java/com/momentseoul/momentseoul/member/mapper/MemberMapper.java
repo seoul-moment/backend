@@ -1,5 +1,7 @@
 package com.momentseoul.momentseoul.member.mapper;
 
+import com.momentseoul.momentseoul.member.domain.Member;
+import java.util.Optional;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 
@@ -14,4 +16,6 @@ public interface MemberMapper {
             @Param("nickname") String nickname,
             @Param("memberId") Long memberId
     );
+
+    Optional<Member> findById(@Param("memberId") Long memberId);
 }
