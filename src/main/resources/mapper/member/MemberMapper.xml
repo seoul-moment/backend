@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.momentseoul.momentseoul.member.mapper.MemberMapper">
+
+    <select id="existsByEmail" resultType="boolean">
+        SELECT EXISTS (
+            SELECT 1
+            FROM member
+            WHERE email = #{email}
+        )
+    </select>
+
+    <select id="existsByNickname" resultType="boolean">
+        SELECT EXISTS (
+            SELECT 1
+            FROM member
+            WHERE nickname = #{nickname}
+        )
+    </select>
+
+    <select id="existsByNicknameAndMemberIdNot" resultType="boolean">
+        SELECT EXISTS (
+            SELECT 1
+            FROM member
+            WHERE nickname = #{nickname}
+              AND member_id != #{memberId}
+        )
+    </select>
+
+</mapper>
