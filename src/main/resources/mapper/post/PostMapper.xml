@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.momentseoul.momentseoul.post.mapper.PostMapper">
+
+    <insert id="save" useGeneratedKeys="true" keyProperty="postId">
+        INSERT INTO post (member_id, resident_type, zone_id, content, latitude, longitude,
+        status, created_at, updated_at)
+        VALUES (#{memberId}, #{residentType}, #{zoneId}, #{content}, #{latitude}, #{longitude},
+        #{status}, #{createdAt}, #{updatedAt})
+    </insert>
+
+    <insert id="saveImages">
+        INSERT INTO post_image (post_id, image_url, display_order)
+        VALUES
+        <foreach collection="images" item="image" separator=",">
+            (#{image.postId}, #{image.imageUrl}, #{image.displayOrder})
+        </foreach>
+    </insert>
+
+    <select id="findLatestActiveCreatedAt" resultType="java.time.LocalDateTime">
+        SELECT created_at
+        FROM post
+        WHERE member_id = #{memberId}
+        AND zone_id = #{zoneId}
+        AND status = 'ACTIVE'
+        ORDER BY created_at DESC
+        LIMIT 1
+    </select>
+
+</mapper>
