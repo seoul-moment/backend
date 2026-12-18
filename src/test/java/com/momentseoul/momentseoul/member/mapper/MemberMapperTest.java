@@ -2,10 +2,15 @@ package com.momentseoul.momentseoul.member.mapper;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.momentseoul.momentseoul.member.domain.Gender;
+import com.momentseoul.momentseoul.member.domain.Member;
+import com.momentseoul.momentseoul.member.domain.MemberStatus;
 import com.momentseoul.momentseoul.support.RepositoryTest;
 import java.sql.PreparedStatement;
 import java.sql.Statement;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.Optional;
 import lombok.RequiredArgsConstructor;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -129,6 +134,53 @@ class MemberMapperTest {
         assertThat(exists).isFalse();
     }
 
+    @Test
+    @DisplayName("존재하는 회원 ID로 조회하면 회원 정보를 반환한다.")
+    void findById_existingMember_returnsMember() {
+        // given
+        Long zoneId = insertZone("강남구");
+        Long memberId = insertMemberWithZone("member1", zoneId);
+
+        // when
+        Optional<Member> result = memberMapper.findById(memberId);
+
+        // then
+        Member member = result.orElseThrow();
+        assertThat(member.getMemberId()).isEqualTo(memberId);
+        assertThat(member.getEmail()).isEqualTo("member1@momentseoul.com");
+        assertThat(member.getNickname()).isEqualTo("member1");
+        assertThat(member.getBirthDate()).isEqualTo(LocalDate.of(2000, 1, 1));
+        assertThat(member.getGender()).isEqualTo(Gender.MALE);
+        assertThat(member.getZoneId()).isEqualTo(zoneId);
+        assertThat(member.getStatus()).isEqualTo(MemberStatus.ACTIVE);
+    }
+
+    @Test
+    @DisplayName("존재하지 않는 회원 ID로 조회하면 빈 Optional을 반환한다.")
+    void findById_nonExistingMember_returnsEmpty() {
+        // given
+        Long nonExistingMemberId = 999L;
+
+        // when
+        Optional<Member> result = memberMapper.findById(nonExistingMemberId);
+
+        // then
+        assertThat(result).isEmpty();
+    }
+
+    @Test
+    @DisplayName("등록 동네가 없는 회원은 zoneId가 null로 조회된다.")
+    void findById_memberWithoutZone_returnsNullZoneId() {
+        // given
+        Long memberId = insertMemberWithZone("member1", null);
+
+        // when
+        Optional<Member> result = memberMapper.findById(memberId);
+
+        // then
+        assertThat(result.orElseThrow().getZoneId()).isNull();
+    }
+
     private Long insertMember(String email, String nickname, String status) {
         LocalDateTime now = LocalDateTime.now();
         String sql = """
@@ -148,6 +200,39 @@ class MemberMapperTest {
             ps.setString(7, status);
             ps.setObject(8, now);
             ps.setObject(9, now);
+            return ps;
+        }, keyHolder);
+        return keyHolder.getKey().longValue();
+    }
+
+    private Long insertZone(String zoneName) {
+        return insertAndReturnKey(
+                "INSERT INTO zone (zone_name, boundary) VALUES (?, ST_GeomFromText(?, 4326, 'axis-order=long-lat'))",
+                zoneName,
+                "MULTIPOLYGON(((127.00 37.40, 127.10 37.40, 127.10 37.55, 127.00 37.55, 127.00 37.40)))"
+        );
+    }
+
+    private Long insertMemberWithZone(String nickname, Long zoneId) {
+        LocalDateTime now = LocalDateTime.now();
+        return insertAndReturnKey(
+                """
+                INSERT INTO member (email, nickname, password, profile_image_url, birth_date, gender,
+                                    zone_id, status, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                nickname + "@momentseoul.com", nickname, "encoded-password", "/images/default-profile.png",
+                "2000-01-01", "MALE", zoneId, "ACTIVE", now, now
+        );
+    }
+
+    private Long insertAndReturnKey(String sql, Object... args) {
+        KeyHolder keyHolder = new GeneratedKeyHolder();
+        jdbcTemplate.update(connection -> {
+            PreparedStatement ps = connection.prepareStatement(sql, Statement.RETURN_GENERATED_KEYS);
+            for (int i = 0; i < args.length; i++) {
+                ps.setObject(i + 1, args[i]);
+            }
             return ps;
         }, keyHolder);
         return keyHolder.getKey().longValue();

@@ -1,0 +1,70 @@
+package com.momentseoul.momentseoul.global.swagger.post;
+
+import com.momentseoul.momentseoul.global.error.CommonError;
+import com.momentseoul.momentseoul.global.swagger.ApiErrorCodes;
+import com.momentseoul.momentseoul.image.exception.ImageError;
+import com.momentseoul.momentseoul.member.exception.MemberError;
+import com.momentseoul.momentseoul.post.controller.dto.request.PostCreateRequest;
+import com.momentseoul.momentseoul.post.controller.dto.response.PostAvailabilityResponse;
+import com.momentseoul.momentseoul.post.controller.dto.response.PostCreateResponse;
+import com.momentseoul.momentseoul.post.exception.PostError;
+import com.momentseoul.momentseoul.zone.domain.Zone;
+import com.momentseoul.momentseoul.zone.exception.ZoneError;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.Parameters;
+import io.swagger.v3.oas.annotations.enums.ParameterIn;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.tags.Tag;
+
+@Tag(name = "Posts", description = "📰 게시글 API - 피드 목록, 게시글 조회·작성·수정·삭제 API")
+public interface PostControllerDoc {
+
+    @Operation(
+            summary = "게시글 작성 가능 여부 조회",
+            description = "현재 위치 Zone에 최근 24시간 이내 작성한 글이 있는지 확인하고, 작성할 수 없으면 작성 가능 시각을 반환합니다."
+    )
+    @Parameters({
+            @Parameter(in = ParameterIn.HEADER, name = "X-Latitude", required = true,
+                    description = "현재 위치 위도", example = "37.4979", schema = @Schema(type = "number")),
+            @Parameter(in = ParameterIn.HEADER, name = "X-Longitude", required = true,
+                    description = "현재 위치 경도", example = "127.0276", schema = @Schema(type = "number"))
+    })
+    @ApiResponse(responseCode = "200", description = "작성 가능 여부 조회 성공")
+    @ApiErrorCodes(
+            zone = {ZoneError.MISSING_LOCATION_HEADER, ZoneError.INVALID_COORDINATE, ZoneError.OUT_OF_SERVICE_AREA},
+            common = {CommonError.UNAUTHORIZED}
+    )
+    com.momentseoul.momentseoul.global.response.ApiResponse<PostAvailabilityResponse> checkAvailability(
+            @Parameter(hidden = true) Long memberId,
+            @Parameter(hidden = true) Zone zone
+    );
+
+    @Operation(
+            summary = "게시글 작성",
+            description = "현재 위치 Zone에 게시글을 작성합니다. 작성 위치·Zone·주민/방문객 구분은 서버가 자동으로 저장하며, "
+                    + "같은 Zone에는 마지막 작성 후 24시간이 지나야 다시 작성할 수 있습니다."
+    )
+    @Parameters({
+            @Parameter(in = ParameterIn.HEADER, name = "X-Latitude", required = true,
+                    description = "현재 위치 위도", example = "37.4979", schema = @Schema(type = "number")),
+            @Parameter(in = ParameterIn.HEADER, name = "X-Longitude", required = true,
+                    description = "현재 위치 경도", example = "127.0276", schema = @Schema(type = "number"))
+    })
+    @ApiResponse(responseCode = "200", description = "게시글 작성 성공")
+    @ApiErrorCodes(
+            post = {PostError.INVALID_CONTENT, PostError.INVALID_IMAGE_COUNT, PostError.WRITE_COOLDOWN},
+            image = {ImageError.INVALID_IMAGE_URL},
+            member = {MemberError.NOT_FOUND, MemberError.INACTIVE_MEMBER},
+            zone = {ZoneError.MISSING_LOCATION_HEADER, ZoneError.INVALID_COORDINATE, ZoneError.OUT_OF_SERVICE_AREA},
+            common = {CommonError.UNAUTHORIZED, CommonError.INVALID_REQUEST}
+    )
+    com.momentseoul.momentseoul.global.response.ApiResponse<PostCreateResponse> createPost(
+            @Parameter(hidden = true) Long memberId,
+            @Parameter(hidden = true) Zone zone,
+            @Parameter(hidden = true) Double latitude,
+            @Parameter(hidden = true) Double longitude,
+            PostCreateRequest request
+    );
+}

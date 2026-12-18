@@ -1,0 +1,101 @@
+package com.momentseoul.momentseoul.post.service;
+
+import com.momentseoul.momentseoul.global.error.CoreException;
+import com.momentseoul.momentseoul.image.util.ImageUrlValidator;
+import com.momentseoul.momentseoul.member.domain.Member;
+import com.momentseoul.momentseoul.member.domain.ResidentType;
+import com.momentseoul.momentseoul.member.exception.MemberError;
+import com.momentseoul.momentseoul.member.mapper.MemberMapper;
+import com.momentseoul.momentseoul.post.controller.dto.response.PostAvailabilityResponse;
+import com.momentseoul.momentseoul.post.domain.Post;
+import com.momentseoul.momentseoul.post.domain.PostImage;
+import com.momentseoul.momentseoul.post.exception.PostError;
+import com.momentseoul.momentseoul.post.mapper.PostMapper;
+import java.time.Clock;
+import java.time.LocalDateTime;
+import java.time.OffsetDateTime;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.stream.IntStream;
+import lombok.RequiredArgsConstructor;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+@Service
+@RequiredArgsConstructor
+public class PostService {
+
+    private final PostMapper postMapper;
+    private final MemberMapper memberMapper;
+    private final ImageUrlValidator imageUrlValidator;
+    private final Clock clock;
+
+    // ===================== 작성 가능 여부 조회 =====================
+
+    @Transactional(readOnly = true)
+    public PostAvailabilityResponse checkAvailability(Long memberId, Long zoneId) {
+        return findCooldownEndTime(memberId, zoneId)
+                .map(PostAvailabilityResponse::unavailableUntil)
+                .orElseGet(PostAvailabilityResponse::availableNow);
+    }
+
+    // ===================== 게시글 작성 =====================
+
+    @Transactional
+    public Long createPost(
+            Long memberId,
+            Long zoneId,
+            Double latitude,
+            Double longitude,
+            String content,
+            List<String> imageUrls
+    ) {
+        List<String> urls = (imageUrls == null) ? List.of() : imageUrls;
+
+        // 1. 본문·이미지 개수 검증 (Domain)
+        Post.validateContent(content);
+        Post.validateImageCount(urls.size());
+
+        // 2. 이미지 URL이 우리 저장소 URL인지 검증
+        urls.forEach(imageUrlValidator::validate);
+
+        // 3. 같은 Zone 24시간 제한 확인 → 위반 시 429
+        findCooldownEndTime(memberId, zoneId).ifPresent(availableAt -> {
+            throw new CoreException(PostError.WRITE_COOLDOWN, Map.of("availableAt", availableAt));
+        });
+
+        // 4. 회원 조회 → 탈퇴 여부 확인 → 주민/방문객 판정
+        Member member = memberMapper.findById(memberId)
+                .orElseThrow(() -> new CoreException(MemberError.NOT_FOUND));
+        member.validateActive();
+        ResidentType residentType = member.determineResidentType(zoneId);
+
+        // 5. 게시글 저장
+        Post post = Post.create(memberId, residentType, zoneId, content, latitude, longitude);
+        postMapper.save(post);
+
+        // 6. 이미지 저장 (0장이면 호출하지 않음)
+        if (!urls.isEmpty()) {
+            List<PostImage> images = IntStream.range(0, urls.size())
+                    .mapToObj(i -> PostImage.create(post.getPostId(), urls.get(i), i))
+                    .toList();
+            postMapper.saveImages(images);
+        }
+
+        return post.getPostId();
+    }
+
+    // ===================== 내부 헬퍼 =====================
+
+    /**
+     * 아직 작성 제한 중이면 작성 가능 시각을, 작성할 수 있으면 빈 Optional을 반환한다.
+     */
+    private Optional<OffsetDateTime> findCooldownEndTime(Long memberId, Long zoneId) {
+        LocalDateTime now = LocalDateTime.now(clock);
+        return postMapper.findLatestActiveCreatedAt(memberId, zoneId)
+                .map(latest -> latest.plusHours(24))
+                .filter(availableAt -> availableAt.isAfter(now))
+                .map(availableAt -> availableAt.atZone(clock.getZone()).toOffsetDateTime());
+    }
+}

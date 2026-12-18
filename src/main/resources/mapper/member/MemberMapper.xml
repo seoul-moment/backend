@@ -4,27 +4,34 @@
 
     <select id="existsByEmail" resultType="boolean">
         SELECT EXISTS (
-            SELECT 1
-            FROM member
-            WHERE email = #{email}
+        SELECT 1
+        FROM member
+        WHERE email = #{email}
         )
     </select>
 
     <select id="existsByNickname" resultType="boolean">
         SELECT EXISTS (
-            SELECT 1
-            FROM member
-            WHERE nickname = #{nickname}
+        SELECT 1
+        FROM member
+        WHERE nickname = #{nickname}
         )
     </select>
 
     <select id="existsByNicknameAndMemberIdNot" resultType="boolean">
         SELECT EXISTS (
-            SELECT 1
-            FROM member
-            WHERE nickname = #{nickname}
-              AND member_id != #{memberId}
+        SELECT 1
+        FROM member
+        WHERE nickname = #{nickname}
+        AND member_id != #{memberId}
         )
+    </select>
+
+    <select id="findById" resultType="com.momentseoul.momentseoul.member.domain.Member">
+        SELECT member_id, email, nickname, password, profile_image_url, birth_date, gender,
+        zone_id, status, created_at, updated_at, deleted_at
+        FROM member
+        WHERE member_id = #{memberId}
     </select>
 
 </mapper>
