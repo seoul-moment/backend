@@ -1,0 +1,43 @@
+package com.momentseoul.momentseoul.auth.service;
+
+import com.momentseoul.momentseoul.auth.controller.dto.response.LoginResponse;
+import com.momentseoul.momentseoul.auth.infrastructure.RefreshTokenRepository;
+import com.momentseoul.momentseoul.auth.jwt.JwtProperties;
+import com.momentseoul.momentseoul.auth.util.JwtTokenProvider;
+import com.momentseoul.momentseoul.global.error.CoreException;
+import com.momentseoul.momentseoul.member.domain.Member;
+import com.momentseoul.momentseoul.member.exception.MemberError;
+import com.momentseoul.momentseoul.member.mapper.MemberMapper;
+import lombok.RequiredArgsConstructor;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+@Service
+@RequiredArgsConstructor
+@Transactional(readOnly = true)
+public class AuthService {
+
+    private final MemberMapper memberMapper;
+    private final PasswordEncoder passwordEncoder;
+    private final JwtTokenProvider jwtTokenProvider;
+    private final RefreshTokenRepository refreshTokenRepository;
+    private final JwtProperties jwtProperties;
+
+    public LoginResponse login(String email, String rawPassword) {
+        if (email == null || email.isBlank() || rawPassword == null || rawPassword.isBlank()) {
+            throw new CoreException(MemberError.INVALID_CREDENTIALS);
+        }
+
+        Member member = memberMapper.findByEmail(email)
+                .filter(Member::isActive)
+                .filter(found -> passwordEncoder.matches(rawPassword, found.getPassword()))
+                .orElseThrow(() -> new CoreException(MemberError.INVALID_CREDENTIALS));
+
+        Long memberId = member.getMemberId();
+        String accessToken = jwtTokenProvider.issueAccessToken(memberId);
+        String refreshToken = jwtTokenProvider.issueRefreshToken(memberId);
+        refreshTokenRepository.save(memberId, refreshToken, jwtProperties.refreshTokenValidity());
+        return new LoginResponse(accessToken, refreshToken);
+    }
+}
