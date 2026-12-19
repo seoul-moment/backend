@@ -19,5 +19,7 @@ public interface MemberMapper {
 
     Optional<Member> findById(@Param("memberId") Long memberId);
 
+    Optional<Member> findByEmail(@Param("email") String email);
+
     void save(Member member);
 }
