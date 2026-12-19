@@ -1,0 +1,327 @@
+package com.momentseoul.momentseoul.member.mapper;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import com.momentseoul.momentseoul.member.domain.Gender;
+import com.momentseoul.momentseoul.member.domain.Member;
+import com.momentseoul.momentseoul.member.domain.MemberStatus;
+import com.momentseoul.momentseoul.support.RepositoryTest;
+import java.sql.PreparedStatement;
+import java.sql.Statement;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.util.Optional;
+import lombok.RequiredArgsConstructor;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.support.GeneratedKeyHolder;
+import org.springframework.jdbc.support.KeyHolder;
+
+@RepositoryTest
+@RequiredArgsConstructor
+class MemberMapperTest {
+
+    private final MemberMapper memberMapper;
+    private final JdbcTemplate jdbcTemplate;
+
+    @Test
+    @DisplayName("DB에 동일한 이메일이 존재하면 existsByEmail이 true를 반환한다.")
+    void existsByEmail_existingEmail_returnsTrue() {
+        // given
+        insertMember("user@example.com", "모먼트유저", "ACTIVE");
+
+        // when
+        boolean exists = memberMapper.existsByEmail("user@example.com");
+
+        // then
+        assertThat(exists).isTrue();
+    }
+
+    @Test
+    @DisplayName("DB에 동일한 이메일이 존재하지 않으면 existsByEmail이 false를 반환한다.")
+    void existsByEmail_nonExistingEmail_returnsFalse() {
+        // given
+        insertMember("other@example.com", "다른유저", "ACTIVE");
+
+        // when
+        boolean exists = memberMapper.existsByEmail("user@example.com");
+
+        // then
+        assertThat(exists).isFalse();
+    }
+
+    @Test
+    @DisplayName("탈퇴 처리되어 이메일이 익명화된 회원의 이전 이메일은 existsByEmail이 false를 반환한다.")
+    void existsByEmail_withdrawnMemberOriginalEmail_returnsFalse() {
+        // given
+        Long memberId = insertMember("user@example.com", "모먼트유저", "ACTIVE");
+        jdbcTemplate.update(
+                "UPDATE member SET email = ?, nickname = ?, status = 'INACTIVE', deleted_at = NOW() WHERE member_id = ?",
+                "withdrawn_" + memberId, "withdrawn_" + memberId, memberId
+        );
+
+        // when
+        boolean exists = memberMapper.existsByEmail("user@example.com");
+
+        // then
+        assertThat(exists).isFalse();
+    }
+
+    @Test
+    @DisplayName("DB에 동일한 닉네임이 존재하면 existsByNickname이 true를 반환한다.")
+    void existsByNickname_existingNickname_returnsTrue() {
+        // given
+        insertMember("user@example.com", "모먼트유저", "ACTIVE");
+
+        // when
+        boolean exists = memberMapper.existsByNickname("모먼트유저");
+
+        // then
+        assertThat(exists).isTrue();
+    }
+
+    @Test
+    @DisplayName("DB에 동일한 닉네임이 존재하지 않으면 existsByNickname이 false를 반환한다.")
+    void existsByNickname_nonExistingNickname_returnsFalse() {
+        // given
+        insertMember("user@example.com", "다른유저", "ACTIVE");
+
+        // when
+        boolean exists = memberMapper.existsByNickname("모먼트유저");
+
+        // then
+        assertThat(exists).isFalse();
+    }
+
+    @Test
+    @DisplayName("본인의 현재 닉네임을 본인 memberId 제외 조건으로 조회하면 existsByNicknameAndMemberIdNot이 false를 반환한다.")
+    void existsByNicknameAndMemberIdNot_ownCurrentNickname_returnsFalse() {
+        // given
+        Long memberId = insertMember("user@example.com", "모먼트유저", "ACTIVE");
+
+        // when
+        boolean exists = memberMapper.existsByNicknameAndMemberIdNot("모먼트유저", memberId);
+
+        // then
+        assertThat(exists).isFalse();
+    }
+
+    @Test
+    @DisplayName("다른 회원이 사용 중인 닉네임을 본인 memberId 제외 조건으로 조회하면 existsByNicknameAndMemberIdNot이 true를 반환한다.")
+    void existsByNicknameAndMemberIdNot_otherMemberNickname_returnsTrue() {
+        // given
+        Long memberId = insertMember("me@example.com", "내닉네임", "ACTIVE");
+        insertMember("other@example.com", "다른유저", "ACTIVE");
+
+        // when
+        boolean exists = memberMapper.existsByNicknameAndMemberIdNot("다른유저", memberId);
+
+        // then
+        assertThat(exists).isTrue();
+    }
+
+    @Test
+    @DisplayName("아무도 사용하지 않는 닉네임을 본인 memberId 제외 조건으로 조회하면 existsByNicknameAndMemberIdNot이 false를 반환한다.")
+    void existsByNicknameAndMemberIdNot_unusedNickname_returnsFalse() {
+        // given
+        Long memberId = insertMember("me@example.com", "내닉네임", "ACTIVE");
+
+        // when
+        boolean exists = memberMapper.existsByNicknameAndMemberIdNot("새닉네임", memberId);
+
+        // then
+        assertThat(exists).isFalse();
+    }
+
+    @Test
+    @DisplayName("존재하는 회원 ID로 조회하면 회원 정보를 반환한다.")
+    void findById_existingMember_returnsMember() {
+        // given
+        Long zoneId = insertZone("강남구");
+        Long memberId = insertMemberWithZone("member1", zoneId);
+
+        // when
+        Optional<Member> result = memberMapper.findById(memberId);
+
+        // then
+        Member member = result.orElseThrow();
+        assertThat(member.getMemberId()).isEqualTo(memberId);
+        assertThat(member.getEmail()).isEqualTo("member1@momentseoul.com");
+        assertThat(member.getNickname()).isEqualTo("member1");
+        assertThat(member.getBirthDate()).isEqualTo(LocalDate.of(2000, 1, 1));
+        assertThat(member.getGender()).isEqualTo(Gender.MALE);
+        assertThat(member.getZoneId()).isEqualTo(zoneId);
+        assertThat(member.getStatus()).isEqualTo(MemberStatus.ACTIVE);
+    }
+
+    @Test
+    @DisplayName("존재하는 이메일로 조회하면 비밀번호와 상태를 포함한 회원 정보를 반환한다.")
+    void findByEmail_existingEmail_returnsMember() {
+        // given
+        Long memberId = insertMember("user@example.com", "모먼트유저", "ACTIVE");
+
+        // when
+        Optional<Member> result = memberMapper.findByEmail("user@example.com");
+
+        // then
+        Member member = result.orElseThrow();
+        assertThat(member.getMemberId()).isEqualTo(memberId);
+        assertThat(member.getEmail()).isEqualTo("user@example.com");
+        assertThat(member.getPassword()).isNotBlank();
+        assertThat(member.getStatus()).isEqualTo(MemberStatus.ACTIVE);
+    }
+
+    @Test
+    @DisplayName("존재하지 않는 이메일로 조회하면 빈 Optional을 반환한다.")
+    void findByEmail_nonExistingEmail_returnsEmpty() {
+        // given
+        insertMember("other@example.com", "다른유저", "ACTIVE");
+
+        // when
+        Optional<Member> result = memberMapper.findByEmail("user@example.com");
+
+        // then
+        assertThat(result).isEmpty();
+    }
+
+    @Test
+    @DisplayName("존재하지 않는 회원 ID로 조회하면 빈 Optional을 반환한다.")
+    void findById_nonExistingMember_returnsEmpty() {
+        // given
+        Long nonExistingMemberId = 999L;
+
+        // when
+        Optional<Member> result = memberMapper.findById(nonExistingMemberId);
+
+        // then
+        assertThat(result).isEmpty();
+    }
+
+    @Test
+    @DisplayName("등록 동네가 없는 회원은 zoneId가 null로 조회된다.")
+    void findById_memberWithoutZone_returnsNullZoneId() {
+        // given
+        Long memberId = insertMemberWithZone("member1", null);
+
+        // when
+        Optional<Member> result = memberMapper.findById(memberId);
+
+        // then
+        assertThat(result.orElseThrow().getZoneId()).isNull();
+    }
+
+    @Test
+    @DisplayName("등록 동네를 포함한 회원을 저장하면 PK가 생성되고 DB에서 동일하게 조회된다.")
+    void save_memberWithZone_savesAndGeneratesMemberId() {
+        // given
+        Long zoneId = insertZone("강남구");
+        Member member = Member.create(
+                "signup@example.com",
+                "가입유저",
+                "$2a$10$encodedPassword",
+                LocalDate.of(1998, 5, 10),
+                Gender.MALE,
+                zoneId
+        );
+
+        // when
+        memberMapper.save(member);
+
+        // then
+        assertThat(member.getMemberId()).isNotNull();
+        Member saved = memberMapper.findById(member.getMemberId()).orElseThrow();
+        assertThat(saved.getEmail()).isEqualTo("signup@example.com");
+        assertThat(saved.getNickname()).isEqualTo("가입유저");
+        assertThat(saved.getPassword()).isEqualTo("$2a$10$encodedPassword");
+        assertThat(saved.getProfileImageUrl()).isEqualTo("/images/default-profile.png");
+        assertThat(saved.getBirthDate()).isEqualTo(LocalDate.of(1998, 5, 10));
+        assertThat(saved.getGender()).isEqualTo(Gender.MALE);
+        assertThat(saved.getZoneId()).isEqualTo(zoneId);
+        assertThat(saved.getStatus()).isEqualTo(MemberStatus.ACTIVE);
+        assertThat(saved.getCreatedAt()).isNotNull();
+        assertThat(saved.getUpdatedAt()).isNotNull();
+        assertThat(saved.getDeletedAt()).isNull();
+    }
+
+    @Test
+    @DisplayName("서울 비거주(zoneId가 null) 회원을 저장하면 DB에 zone_id가 NULL로 저장된다.")
+    void save_memberWithoutZone_savesNullZoneId() {
+        // given
+        Member member = Member.create(
+                "visitor@example.com",
+                "비거주유저",
+                "$2a$10$encodedPassword",
+                LocalDate.of(2000, 1, 1),
+                Gender.FEMALE,
+                null
+        );
+
+        // when
+        memberMapper.save(member);
+
+        // then
+        assertThat(member.getMemberId()).isNotNull();
+        Member saved = memberMapper.findById(member.getMemberId()).orElseThrow();
+        assertThat(saved.getZoneId()).isNull();
+        assertThat(saved.getGender()).isEqualTo(Gender.FEMALE);
+        assertThat(saved.getStatus()).isEqualTo(MemberStatus.ACTIVE);
+    }
+
+    private Long insertMember(String email, String nickname, String status) {
+        LocalDateTime now = LocalDateTime.now();
+        String sql = """
+                INSERT INTO member (email, nickname, password, profile_image_url, birth_date, gender,
+                                    zone_id, status, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?, ?)
+                """;
+        KeyHolder keyHolder = new GeneratedKeyHolder();
+        jdbcTemplate.update(connection -> {
+            PreparedStatement ps = connection.prepareStatement(sql, Statement.RETURN_GENERATED_KEYS);
+            ps.setString(1, email);
+            ps.setString(2, nickname);
+            ps.setString(3, "$2a$10$encodedPassword");
+            ps.setString(4, "/images/default-profile.png");
+            ps.setString(5, "1998-05-10");
+            ps.setString(6, "MALE");
+            ps.setString(7, status);
+            ps.setObject(8, now);
+            ps.setObject(9, now);
+            return ps;
+        }, keyHolder);
+        return keyHolder.getKey().longValue();
+    }
+
+    private Long insertZone(String zoneName) {
+        return insertAndReturnKey(
+                "INSERT INTO zone (zone_name, boundary) VALUES (?, ST_GeomFromText(?, 4326, 'axis-order=long-lat'))",
+                zoneName,
+                "MULTIPOLYGON(((127.00 37.40, 127.10 37.40, 127.10 37.55, 127.00 37.55, 127.00 37.40)))"
+        );
+    }
+
+    private Long insertMemberWithZone(String nickname, Long zoneId) {
+        LocalDateTime now = LocalDateTime.now();
+        return insertAndReturnKey(
+                """
+                INSERT INTO member (email, nickname, password, profile_image_url, birth_date, gender,
+                                    zone_id, status, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                nickname + "@momentseoul.com", nickname, "encoded-password", "/images/default-profile.png",
+                "2000-01-01", "MALE", zoneId, "ACTIVE", now, now
+        );
+    }
+
+    private Long insertAndReturnKey(String sql, Object... args) {
+        KeyHolder keyHolder = new GeneratedKeyHolder();
+        jdbcTemplate.update(connection -> {
+            PreparedStatement ps = connection.prepareStatement(sql, Statement.RETURN_GENERATED_KEYS);
+            for (int i = 0; i < args.length; i++) {
+                ps.setObject(i + 1, args[i]);
+            }
+            return ps;
+        }, keyHolder);
+        return keyHolder.getKey().longValue();
+    }
+}

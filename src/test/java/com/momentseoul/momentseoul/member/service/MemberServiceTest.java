@@ -1,0 +1,492 @@
+package com.momentseoul.momentseoul.member.service;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import com.momentseoul.momentseoul.global.error.CoreException;
+import com.momentseoul.momentseoul.member.domain.Gender;
+import com.momentseoul.momentseoul.member.exception.MemberError;
+import com.momentseoul.momentseoul.support.ServiceTest;
+import com.momentseoul.momentseoul.zone.domain.Zone;
+import com.momentseoul.momentseoul.zone.exception.ZoneError;
+import com.momentseoul.momentseoul.zone.resolver.CurrentLocation;
+import com.momentseoul.momentseoul.zone.service.ZoneService;
+import java.sql.Date;
+import java.sql.PreparedStatement;
+import java.sql.Statement;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.util.Map;
+import lombok.RequiredArgsConstructor;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.NullAndEmptySource;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.support.GeneratedKeyHolder;
+import org.springframework.jdbc.support.KeyHolder;
+import org.springframework.security.crypto.password.PasswordEncoder;
+
+@ServiceTest
+@RequiredArgsConstructor
+class MemberServiceTest {
+
+    private static final double GANGNAM_LAT = 37.4981;
+    private static final double GANGNAM_LNG = 127.0285;
+    private static final double OUTSIDE_SEOUL_LAT = 35.1796;
+    private static final double OUTSIDE_SEOUL_LNG = 129.0756;
+
+    private final MemberService memberService;
+    private final ZoneService zoneService;
+    private final PasswordEncoder passwordEncoder;
+    private final JdbcTemplate jdbcTemplate;
+
+    @Test
+    @DisplayName("사용 중이지 않은 올바른 형식의 이메일은 isEmailAvailable이 true를 반환한다.")
+    void isEmailAvailable_unusedValidEmail_returnsTrue() {
+        // given
+        String email = "newuser@example.com";
+
+        // when
+        boolean available = memberService.isEmailAvailable(email);
+
+        // then
+        assertThat(available).isTrue();
+    }
+
+    @Test
+    @DisplayName("이미 사용 중인 이메일은 예외를 던지지 않고 isEmailAvailable이 false를 반환한다.")
+    void isEmailAvailable_duplicateEmail_returnsFalse() {
+        // given
+        insertMember("duplicate@example.com", "기존유저");
+
+        // when
+        boolean available = memberService.isEmailAvailable("duplicate@example.com");
+
+        // then
+        assertThat(available).isFalse();
+    }
+
+    @ParameterizedTest
+    @NullAndEmptySource
+    @ValueSource(strings = {"plainaddress", "user@", "@domain.com", "user@domain", "user @example.com"})
+    @DisplayName("올바르지 않은 형식의 이메일로 중복 확인 시 INVALID_EMAIL 예외가 발생한다.")
+    void isEmailAvailable_invalidEmailFormat_throwsInvalidEmail(String invalidEmail) {
+        // given & when & then
+        assertThatThrownBy(() -> memberService.isEmailAvailable(invalidEmail))
+                .isInstanceOf(CoreException.class)
+                .extracting(e -> ((CoreException) e).getErrorCode())
+                .isEqualTo(MemberError.INVALID_EMAIL);
+    }
+
+    @Test
+    @DisplayName("비로그인 상태에서 사용 중이지 않은 닉네임을 조회하면 isNicknameAvailable이 true를 반환한다.")
+    void isNicknameAvailable_anonymousAndUnused_returnsTrue() {
+        // given
+        String nickname = "새닉네임";
+
+        // when
+        boolean available = memberService.isNicknameAvailable(nickname, null);
+
+        // then
+        assertThat(available).isTrue();
+    }
+
+    @Test
+    @DisplayName("비로그인 상태에서 이미 사용 중인 닉네임을 조회하면 isNicknameAvailable이 false를 반환한다.")
+    void isNicknameAvailable_anonymousAndDuplicate_returnsFalse() {
+        // given
+        insertMember("user@example.com", "모먼트서울");
+
+        // when
+        boolean available = memberService.isNicknameAvailable("모먼트서울", null);
+
+        // then
+        assertThat(available).isFalse();
+    }
+
+    @Test
+    @DisplayName("로그인 상태에서 본인의 현재 닉네임을 조회하면 isNicknameAvailable이 true를 반환한다.")
+    void isNicknameAvailable_loggedInAndOwnNickname_returnsTrue() {
+        // given
+        Long memberId = insertMember("me@example.com", "내닉네임");
+
+        // when
+        boolean available = memberService.isNicknameAvailable("내닉네임", memberId);
+
+        // then
+        assertThat(available).isTrue();
+    }
+
+    @Test
+    @DisplayName("로그인 상태에서 다른 회원이 사용 중인 닉네임을 조회하면 isNicknameAvailable이 false를 반환한다.")
+    void isNicknameAvailable_loggedInAndOtherMemberNickname_returnsFalse() {
+        // given
+        Long memberId = insertMember("me@example.com", "내닉네임");
+        insertMember("other@example.com", "다른유저");
+
+        // when
+        boolean available = memberService.isNicknameAvailable("다른유저", memberId);
+
+        // then
+        assertThat(available).isFalse();
+    }
+
+    @Test
+    @DisplayName("로그인 상태에서 아무도 사용하지 않는 닉네임을 조회하면 isNicknameAvailable이 true를 반환한다.")
+    void isNicknameAvailable_loggedInAndUnusedNickname_returnsTrue() {
+        // given
+        Long memberId = insertMember("me@example.com", "내닉네임");
+
+        // when
+        boolean available = memberService.isNicknameAvailable("새로운닉네임", memberId);
+
+        // then
+        assertThat(available).isTrue();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"가나", "열글자닉네임입니다요"})
+    @DisplayName("닉네임 길이 경계값(2자, 10자)은 정상적으로 검증을 통과하고 사용 가능 여부를 반환한다.")
+    void isNicknameAvailable_boundaryLengthNicknames_returnsTrue(String validNickname) {
+        // given & when
+        boolean available = memberService.isNicknameAvailable(validNickname, null);
+
+        // then
+        assertThat(available).isTrue();
+    }
+
+    @ParameterizedTest
+    @NullAndEmptySource
+    @ValueSource(strings = {"가", "열한글자닉네임입니다요", "공백 포함", " 앞공백", "뒤공백 ", "탭\t포함"})
+    @DisplayName("닉네임이 2~10자 범위를 벗어나거나 공백을 포함하면 INVALID_NICKNAME 예외가 발생한다.")
+    void isNicknameAvailable_invalidNicknameFormat_throwsInvalidNickname(String invalidNickname) {
+        // given & when & then
+        assertThatThrownBy(() -> memberService.isNicknameAvailable(invalidNickname, null))
+                .isInstanceOf(CoreException.class)
+                .extracting(e -> ((CoreException) e).getErrorCode())
+                .isEqualTo(MemberError.INVALID_NICKNAME);
+    }
+
+    @Test
+    @DisplayName("현재 위치 Zone과 일치하는 등록 동네로 회원가입하면 비밀번호가 해싱되고 기본 프로필 이미지로 DB에 저장된다.")
+    void signUp_withMatchingZone_savesMemberWithEncodedPasswordAndDefaultProfileImage() {
+        // given
+        CurrentLocation gangnamLocation = insertGangnamLocation();
+        Long gangnamZoneId = gangnamLocation.zone().getZoneId();
+        LocalDate birthDate = LocalDate.of(1998, 5, 10);
+
+        // when
+        Long memberId = memberService.signUp(
+                "newuser@example.com",
+                "모먼트서울",
+                "password1234",
+                birthDate,
+                Gender.MALE,
+                gangnamZoneId,
+                gangnamLocation
+        );
+
+        // then
+        assertThat(memberId).isNotNull();
+        Map<String, Object> saved = jdbcTemplate.queryForMap(
+                """
+                SELECT email, nickname, password, profile_image_url, birth_date, gender, zone_id, status
+                FROM member
+                WHERE member_id = ?
+                """,
+                memberId
+        );
+        assertThat(saved.get("email")).isEqualTo("newuser@example.com");
+        assertThat(saved.get("nickname")).isEqualTo("모먼트서울");
+        String encodedPassword = (String) saved.get("password");
+        assertThat(encodedPassword).isNotEqualTo("password1234");
+        assertThat(passwordEncoder.matches("password1234", encodedPassword)).isTrue();
+        assertThat(saved.get("profile_image_url")).isEqualTo("/images/default-profile.png");
+        assertThat(((Date) saved.get("birth_date")).toLocalDate()).isEqualTo(birthDate);
+        assertThat(saved.get("gender")).isEqualTo("MALE");
+        assertThat(saved.get("zone_id")).isEqualTo(gangnamZoneId);
+        assertThat(saved.get("status")).isEqualTo("ACTIVE");
+    }
+
+    @Test
+    @DisplayName("서울 비거주(zoneId가 null)로 위치 좌표 없이 회원가입하면 zone_id가 NULL로 DB에 저장된다.")
+    void signUp_nonSeoulResidentWithoutCoordinates_savesMemberWithNullZoneId() {
+        // given
+        LocalDate birthDate = LocalDate.of(2000, 1, 1);
+
+        // when
+        Long memberId = memberService.signUp(
+                "visitor@example.com",
+                "서울방문객",
+                "password1234",
+                birthDate,
+                Gender.FEMALE,
+                null,
+                CurrentLocation.empty()
+        );
+
+        // then
+        Map<String, Object> saved = jdbcTemplate.queryForMap(
+                "SELECT email, nickname, zone_id, status FROM member WHERE member_id = ?",
+                memberId
+        );
+        assertThat(saved.get("email")).isEqualTo("visitor@example.com");
+        assertThat(saved.get("nickname")).isEqualTo("서울방문객");
+        assertThat(saved.get("zone_id")).isNull();
+        assertThat(saved.get("status")).isEqualTo("ACTIVE");
+    }
+
+    @Test
+    @DisplayName("서울 내부 좌표여도 서울 비거주(zoneId가 null)를 선택하면 zone_id가 NULL로 저장된다.")
+    void signUp_nonSeoulResidentWithSeoulCoordinates_savesNullZoneId() {
+        // given
+        CurrentLocation gangnamLocation = insertGangnamLocation();
+
+        // when
+        Long memberId = memberService.signUp(
+                "visitor2@example.com",
+                "방문객유저",
+                "password1234",
+                LocalDate.of(1995, 3, 15),
+                Gender.MALE,
+                null,
+                gangnamLocation
+        );
+
+        // then
+        Long savedZoneId = jdbcTemplate.queryForObject(
+                "SELECT zone_id FROM member WHERE member_id = ?",
+                Long.class,
+                memberId
+        );
+        assertThat(savedZoneId).isNull();
+    }
+
+    @Test
+    @DisplayName("탈퇴하여 이메일과 닉네임이 익명화된 회원의 이전 정보로는 재가입할 수 있다.")
+    void signUp_withdrawnMemberOriginalEmailAndNickname_succeeds() {
+        // given
+        Long withdrawnId = insertMember("rejoin@example.com", "재가입유저");
+        jdbcTemplate.update(
+                "UPDATE member SET email = ?, nickname = ?, status = 'INACTIVE', deleted_at = NOW() WHERE member_id = ?",
+                "withdrawn_" + withdrawnId, "withdrawn_" + withdrawnId, withdrawnId
+        );
+
+        // when
+        Long newMemberId = memberService.signUp(
+                "rejoin@example.com",
+                "재가입유저",
+                "password1234",
+                LocalDate.of(1999, 8, 20),
+                Gender.FEMALE,
+                null,
+                CurrentLocation.empty()
+        );
+
+        // then
+        assertThat(newMemberId).isNotEqualTo(withdrawnId);
+        String savedEmail = jdbcTemplate.queryForObject(
+                "SELECT email FROM member WHERE member_id = ?",
+                String.class,
+                newMemberId
+        );
+        assertThat(savedEmail).isEqualTo("rejoin@example.com");
+    }
+
+    @Test
+    @DisplayName("올바르지 않은 이메일로 회원가입하면 INVALID_EMAIL 예외가 발생한다.")
+    void signUp_invalidEmail_throwsInvalidEmail() {
+        // given & when & then
+        assertThatThrownBy(() -> memberService.signUp(
+                "invalid-email", "모먼트서울", "password1234", LocalDate.of(1998, 5, 10), Gender.MALE, null, CurrentLocation.empty()
+        ))
+                .isInstanceOf(CoreException.class)
+                .extracting(e -> ((CoreException) e).getErrorCode())
+                .isEqualTo(MemberError.INVALID_EMAIL);
+    }
+
+    @Test
+    @DisplayName("규칙에 맞지 않는 닉네임으로 회원가입하면 INVALID_NICKNAME 예외가 발생한다.")
+    void signUp_invalidNickname_throwsInvalidNickname() {
+        // given & when & then
+        assertThatThrownBy(() -> memberService.signUp(
+                "user@example.com", "공백 닉네임", "password1234", LocalDate.of(1998, 5, 10), Gender.MALE, null, CurrentLocation.empty()
+        ))
+                .isInstanceOf(CoreException.class)
+                .extracting(e -> ((CoreException) e).getErrorCode())
+                .isEqualTo(MemberError.INVALID_NICKNAME);
+    }
+
+    @Test
+    @DisplayName("비밀번호가 8자 미만이면 회원가입 시 INVALID_PASSWORD 예외가 발생한다.")
+    void signUp_shortPassword_throwsInvalidPassword() {
+        // given & when & then
+        assertThatThrownBy(() -> memberService.signUp(
+                "user@example.com", "모먼트서울", "1234567", LocalDate.of(1998, 5, 10), Gender.MALE, null, CurrentLocation.empty()
+        ))
+                .isInstanceOf(CoreException.class)
+                .extracting(e -> ((CoreException) e).getErrorCode())
+                .isEqualTo(MemberError.INVALID_PASSWORD);
+    }
+
+    @Test
+    @DisplayName("생년월일이 null이면 회원가입 시 INVALID_MEMBER_INFO 예외가 발생한다.")
+    void signUp_nullBirthDate_throwsInvalidMemberInfo() {
+        // given & when & then
+        assertThatThrownBy(() -> memberService.signUp(
+                "user@example.com", "모먼트서울", "password1234", null, Gender.MALE, null, CurrentLocation.empty()
+        ))
+                .isInstanceOf(CoreException.class)
+                .extracting(e -> ((CoreException) e).getErrorCode())
+                .isEqualTo(MemberError.INVALID_MEMBER_INFO);
+    }
+
+    @Test
+    @DisplayName("성별이 null이면 회원가입 시 INVALID_MEMBER_INFO 예외가 발생한다.")
+    void signUp_nullGender_throwsInvalidMemberInfo() {
+        // given & when & then
+        assertThatThrownBy(() -> memberService.signUp(
+                "user@example.com", "모먼트서울", "password1234", LocalDate.of(1998, 5, 10), null, null, CurrentLocation.empty()
+        ))
+                .isInstanceOf(CoreException.class)
+                .extracting(e -> ((CoreException) e).getErrorCode())
+                .isEqualTo(MemberError.INVALID_MEMBER_INFO);
+    }
+
+    @Test
+    @DisplayName("이미 사용 중인 이메일로 회원가입하면 DUPLICATE_EMAIL 예외가 발생한다.")
+    void signUp_duplicateEmail_throwsDuplicateEmail() {
+        // given
+        insertMember("taken@example.com", "기존유저");
+
+        // when & then
+        assertThatThrownBy(() -> memberService.signUp(
+                "taken@example.com", "새유저", "password1234", LocalDate.of(1998, 5, 10), Gender.MALE, null, CurrentLocation.empty()
+        ))
+                .isInstanceOf(CoreException.class)
+                .extracting(e -> ((CoreException) e).getErrorCode())
+                .isEqualTo(MemberError.DUPLICATE_EMAIL);
+    }
+
+    @Test
+    @DisplayName("이미 사용 중인 닉네임으로 회원가입하면 DUPLICATE_NICKNAME 예외가 발생한다.")
+    void signUp_duplicateNickname_throwsDuplicateNickname() {
+        // given
+        insertMember("existing@example.com", "중복닉네임");
+
+        // when & then
+        assertThatThrownBy(() -> memberService.signUp(
+                "new@example.com", "중복닉네임", "password1234", LocalDate.of(1998, 5, 10), Gender.MALE, null, CurrentLocation.empty()
+        ))
+                .isInstanceOf(CoreException.class)
+                .extracting(e -> ((CoreException) e).getErrorCode())
+                .isEqualTo(MemberError.DUPLICATE_NICKNAME);
+    }
+
+    @Test
+    @DisplayName("등록 동네를 선택했지만 위치 좌표가 누락되면 MISSING_LOCATION_HEADER 예외가 발생한다.")
+    void signUp_withZoneIdAndMissingCoordinates_throwsMissingLocationHeader() {
+        // given
+        Long gangnamZoneId = insertGangnamZone();
+
+        // when & then
+        assertThatThrownBy(() -> memberService.signUp(
+                "user@example.com", "모먼트서울", "password1234", LocalDate.of(1998, 5, 10), Gender.MALE,
+                gangnamZoneId, CurrentLocation.empty()
+        ))
+                .isInstanceOf(CoreException.class)
+                .extracting(e -> ((CoreException) e).getErrorCode())
+                .isEqualTo(ZoneError.MISSING_LOCATION_HEADER);
+    }
+
+    @Test
+    @DisplayName("등록 동네를 선택했지만 현재 좌표가 서울 서비스 지역 밖이면 OUT_OF_SERVICE_AREA 예외가 발생한다.")
+    void signUp_withZoneIdAndOutOfServiceArea_throwsOutOfServiceArea() {
+        // given
+        Long gangnamZoneId = insertGangnamZone();
+        CurrentLocation outsideSeoul = new CurrentLocation(OUTSIDE_SEOUL_LAT, OUTSIDE_SEOUL_LNG, null);
+
+        // when & then
+        assertThatThrownBy(() -> memberService.signUp(
+                "user@example.com", "모먼트서울", "password1234", LocalDate.of(1998, 5, 10), Gender.MALE,
+                gangnamZoneId, outsideSeoul
+        ))
+                .isInstanceOf(CoreException.class)
+                .extracting(e -> ((CoreException) e).getErrorCode())
+                .isEqualTo(ZoneError.OUT_OF_SERVICE_AREA);
+    }
+
+    @Test
+    @DisplayName("선택한 등록 동네가 현재 좌표로 판정된 Zone과 다르면 INVALID_MEMBER_INFO 예외가 발생한다.")
+    void signUp_withZoneIdMismatchCurrentZone_throwsInvalidMemberInfo() {
+        // given
+        CurrentLocation gangnamLocation = insertGangnamLocation();
+        Long mapoZoneId = insertMapoZone();
+
+        // when & then
+        assertThatThrownBy(() -> memberService.signUp(
+                "user@example.com", "모먼트서울", "password1234", LocalDate.of(1998, 5, 10), Gender.MALE,
+                mapoZoneId, gangnamLocation
+        ))
+                .isInstanceOf(CoreException.class)
+                .extracting(e -> ((CoreException) e).getErrorCode())
+                .isEqualTo(MemberError.INVALID_MEMBER_INFO);
+    }
+
+    private CurrentLocation insertGangnamLocation() {
+        insertGangnamZone();
+        Zone gangnamZone = zoneService.verifyZone(GANGNAM_LAT, GANGNAM_LNG);
+        return new CurrentLocation(GANGNAM_LAT, GANGNAM_LNG, gangnamZone);
+    }
+
+    private Long insertGangnamZone() {
+        return insertZone(
+                "강남구",
+                "MULTIPOLYGON(((127.00 37.45, 127.10 37.45, 127.10 37.55, 127.00 37.55, 127.00 37.45)))"
+        );
+    }
+
+    private Long insertMapoZone() {
+        return insertZone(
+                "마포구",
+                "MULTIPOLYGON(((126.85 37.52, 126.95 37.52, 126.95 37.60, 126.85 37.60, 126.85 37.52)))"
+        );
+    }
+
+    private Long insertZone(String zoneName, String wkt) {
+        String sql = "INSERT INTO zone (zone_name, boundary) VALUES (?, ST_GeomFromText(?, 4326, 'axis-order=long-lat'))";
+        KeyHolder keyHolder = new GeneratedKeyHolder();
+        jdbcTemplate.update(connection -> {
+            PreparedStatement ps = connection.prepareStatement(sql, Statement.RETURN_GENERATED_KEYS);
+            ps.setString(1, zoneName);
+            ps.setString(2, wkt);
+            return ps;
+        }, keyHolder);
+        return keyHolder.getKey().longValue();
+    }
+
+    private Long insertMember(String email, String nickname) {
+        LocalDateTime now = LocalDateTime.now();
+        String sql = """
+                INSERT INTO member (email, nickname, password, profile_image_url, birth_date, gender,
+                                    zone_id, status, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, NULL, 'ACTIVE', ?, ?)
+                """;
+        KeyHolder keyHolder = new GeneratedKeyHolder();
+        jdbcTemplate.update(connection -> {
+            PreparedStatement ps = connection.prepareStatement(sql, Statement.RETURN_GENERATED_KEYS);
+            ps.setString(1, email);
+            ps.setString(2, nickname);
+            ps.setString(3, "$2a$10$encodedPassword");
+            ps.setString(4, "/images/default-profile.png");
+            ps.setString(5, "1998-05-10");
+            ps.setString(6, "MALE");
+            ps.setObject(7, now);
+            ps.setObject(8, now);
+            return ps;
+        }, keyHolder);
+        return keyHolder.getKey().longValue();
+    }
+}

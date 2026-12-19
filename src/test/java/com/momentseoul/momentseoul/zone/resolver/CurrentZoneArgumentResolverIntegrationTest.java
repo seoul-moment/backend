@@ -140,6 +140,54 @@ class CurrentZoneArgumentResolverIntegrationTest {
                 .andExpect(jsonPath("$.data.zoneName").doesNotExist());
     }
 
+    @Test
+    @DisplayName("CurrentLocation 파라미터에 유효한 서울시 좌표 헤더로 요청하면 좌표와 Zone이 함께 주입된다.")
+    void requiredLocation_validSeoulCoordinate_injectsLocationWithZoneAndCoordinates() throws Exception {
+        // given
+        String accessToken = jwtTokenProvider.issueAccessToken(1L);
+
+        // when & then
+        mockMvc.perform(get("/api/v1/test/zones/location")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
+                        .header("X-Latitude", "37.4981")
+                        .header("X-Longitude", "127.0285"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.result").value("SUCCESS"))
+                .andExpect(jsonPath("$.data.latitude").value(37.4981))
+                .andExpect(jsonPath("$.data.longitude").value(127.0285))
+                .andExpect(jsonPath("$.data.zoneName").value("강남구"));
+    }
+
+    @Test
+    @DisplayName("headerRequired=false 파라미터에 위치 헤더 없이 요청하면 200 OK와 빈 CurrentLocation이 주입된다.")
+    void optionalHeaderLocation_withoutHeaders_injectsEmptyLocation() throws Exception {
+        // given
+        String accessToken = jwtTokenProvider.issueAccessToken(1L);
+
+        // when & then
+        mockMvc.perform(get("/api/v1/test/zones/optional-header")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.result").value("SUCCESS"))
+                .andExpect(jsonPath("$.data.hasCoordinates").value(false))
+                .andExpect(jsonPath("$.data.zoneName").doesNotExist());
+    }
+
+    @Test
+    @DisplayName("headerRequired=false 파라미터에 위치 헤더 중 하나만 전달하면 400 상태와 Z_001 에러를 반환한다.")
+    void optionalHeaderLocation_onlyLatitudeHeader_returns400() throws Exception {
+        // given
+        String accessToken = jwtTokenProvider.issueAccessToken(1L);
+
+        // when & then
+        mockMvc.perform(get("/api/v1/test/zones/optional-header")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
+                        .header("X-Latitude", "37.4981"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.result").value("ERROR"))
+                .andExpect(jsonPath("$.error.code").value(ZoneError.MISSING_LOCATION_HEADER.getCode()));
+    }
+
     @RestController
     static class TestZoneController {
 
@@ -156,6 +204,25 @@ class CurrentZoneArgumentResolverIntegrationTest {
             Map<String, Object> body = new LinkedHashMap<>();
             body.put("inServiceArea", zone != null);
             body.put("zoneName", zone != null ? zone.getZoneName() : null);
+            return ApiResponse.success(body);
+        }
+
+        @GetMapping("/api/v1/test/zones/location")
+        ApiResponse<Map<String, Object>> requiredLocation(@CurrentZone CurrentLocation location) {
+            return ApiResponse.success(Map.of(
+                    "latitude", location.latitude(),
+                    "longitude", location.longitude(),
+                    "zoneName", location.zone().getZoneName()
+            ));
+        }
+
+        @GetMapping("/api/v1/test/zones/optional-header")
+        ApiResponse<Map<String, Object>> optionalHeaderLocation(
+                @CurrentZone(required = false, headerRequired = false) CurrentLocation location
+        ) {
+            Map<String, Object> body = new LinkedHashMap<>();
+            body.put("hasCoordinates", location.hasCoordinates());
+            body.put("zoneName", location.zone() != null ? location.zone().getZoneName() : null);
             return ApiResponse.success(body);
         }
     }

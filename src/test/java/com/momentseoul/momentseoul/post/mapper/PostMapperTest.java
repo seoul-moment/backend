@@ -1,0 +1,192 @@
+package com.momentseoul.momentseoul.post.mapper;
+
+import com.momentseoul.momentseoul.member.domain.ResidentType;
+import com.momentseoul.momentseoul.post.domain.Post;
+import com.momentseoul.momentseoul.post.domain.PostImage;
+import com.momentseoul.momentseoul.support.RepositoryTest;
+import lombok.RequiredArgsConstructor;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.support.GeneratedKeyHolder;
+import org.springframework.jdbc.support.KeyHolder;
+
+import java.sql.PreparedStatement;
+import java.sql.Statement;
+import java.time.LocalDateTime;
+import java.util.List;
+import java.util.Optional;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+@RepositoryTest
+@RequiredArgsConstructor
+class PostMapperTest {
+
+    private final PostMapper postMapper;
+    private final JdbcTemplate jdbcTemplate;
+
+    private Long zoneId;
+    private Long otherZoneId;
+    private Long memberId;
+
+    @BeforeEach
+    void setUp() {
+        zoneId = insertZone("강남구");
+        otherZoneId = insertZone("마포구");
+        memberId = insertMember("member1");
+    }
+
+    // ===================== save =====================
+
+    @Test
+    @DisplayName("게시글을 저장하면 PK가 채번되어 객체에 채워진다.")
+    void save_newPost_fillsGeneratedPostId() {
+        // given
+        Post post = Post.create(memberId, ResidentType.RESIDENT, zoneId, "본문", 37.4979, 127.0276);
+
+        // when
+        postMapper.save(post);
+
+        // then
+        assertThat(post.getPostId()).isNotNull();
+    }
+
+    // ===================== saveImages =====================
+
+    @Test
+    @DisplayName("이미지 목록을 저장하면 전달한 순서대로 display_order가 저장된다.")
+    void saveImages_threeImages_persistsWithDisplayOrder() {
+        // given
+        Post post = Post.create(memberId, ResidentType.RESIDENT, zoneId, "본문", 37.4979, 127.0276);
+        postMapper.save(post);
+        List<PostImage> images = List.of(
+                PostImage.create(post.getPostId(), "https://storage.test/bucket/a.jpg", 0),
+                PostImage.create(post.getPostId(), "https://storage.test/bucket/b.png", 1),
+                PostImage.create(post.getPostId(), "https://storage.test/bucket/c.webp", 2)
+        );
+
+        // when
+        postMapper.saveImages(images);
+
+        // then
+        List<String> savedUrls = jdbcTemplate.queryForList(
+                "SELECT image_url FROM post_image WHERE post_id = ? ORDER BY display_order",
+                String.class, post.getPostId()
+        );
+        assertThat(savedUrls).containsExactly(
+                "https://storage.test/bucket/a.jpg",
+                "https://storage.test/bucket/b.png",
+                "https://storage.test/bucket/c.webp"
+        );
+    }
+
+    // ===================== findLatestActiveCreatedAt =====================
+
+    @Test
+    @DisplayName("같은 회원과 Zone의 ACTIVE 글이 여러 개면 가장 최근 작성 시각을 반환한다.")
+    void findLatestActiveCreatedAt_multiplePosts_returnsLatest() {
+        // given
+        LocalDateTime older = LocalDateTime.of(2026, 12, 15, 10, 0);
+        LocalDateTime latest = LocalDateTime.of(2026, 12, 17, 10, 0);
+        insertPost(memberId, zoneId, "ACTIVE", older);
+        insertPost(memberId, zoneId, "ACTIVE", latest);
+
+        // when
+        Optional<LocalDateTime> result = postMapper.findLatestActiveCreatedAt(memberId, zoneId);
+
+        // then
+        assertThat(result).contains(latest);
+    }
+
+    @Test
+    @DisplayName("작성한 글이 없으면 빈 Optional을 반환한다.")
+    void findLatestActiveCreatedAt_noPost_returnsEmpty() {
+        // given (아무 글도 넣지 않음)
+
+        // when
+        Optional<LocalDateTime> result = postMapper.findLatestActiveCreatedAt(memberId, zoneId);
+
+        // then
+        assertThat(result).isEmpty();
+    }
+
+    @Test
+    @DisplayName("삭제된 글은 최근 작성 시각 계산에서 제외된다.")
+    void findLatestActiveCreatedAt_deletedPost_isIgnored() {
+        // given
+        LocalDateTime activeCreatedAt = LocalDateTime.of(2026, 12, 15, 10, 0);
+        LocalDateTime deletedCreatedAt = LocalDateTime.of(2026, 12, 17, 10, 0);
+        insertPost(memberId, zoneId, "ACTIVE", activeCreatedAt);
+        insertPost(memberId, zoneId, "DELETED", deletedCreatedAt);
+
+        // when
+        Optional<LocalDateTime> result = postMapper.findLatestActiveCreatedAt(memberId, zoneId);
+
+        // then
+        assertThat(result).contains(activeCreatedAt);
+    }
+
+    @Test
+    @DisplayName("다른 Zone에 작성한 글은 최근 작성 시각 계산에서 제외된다.")
+    void findLatestActiveCreatedAt_otherZonePost_isIgnored() {
+        // given
+        LocalDateTime sameZoneCreatedAt = LocalDateTime.of(2026, 12, 15, 10, 0);
+        LocalDateTime otherZoneCreatedAt = LocalDateTime.of(2026, 12, 17, 10, 0);
+        insertPost(memberId, zoneId, "ACTIVE", sameZoneCreatedAt);
+        insertPost(memberId, otherZoneId, "ACTIVE", otherZoneCreatedAt);
+
+        // when
+        Optional<LocalDateTime> result = postMapper.findLatestActiveCreatedAt(memberId, zoneId);
+
+        // then
+        assertThat(result).contains(sameZoneCreatedAt);
+    }
+
+    // ===================== 테스트 데이터 헬퍼 =====================
+
+    private Long insertZone(String zoneName) {
+        return insertAndReturnKey(
+                "INSERT INTO zone (zone_name, boundary) VALUES (?, ST_GeomFromText(?, 4326, 'axis-order=long-lat'))",
+                zoneName,
+                "MULTIPOLYGON(((127.00 37.40, 127.10 37.40, 127.10 37.55, 127.00 37.55, 127.00 37.40)))"
+        );
+    }
+
+    private Long insertMember(String nickname) {
+        LocalDateTime now = LocalDateTime.now();
+        return insertAndReturnKey(
+                """
+                INSERT INTO member (email, nickname, password, profile_image_url, birth_date, gender,
+                                    zone_id, status, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?, ?)
+                """,
+                nickname + "@momentseoul.com", nickname, "encoded-password", "/images/default-profile.png",
+                "2000-01-01", "MALE", "ACTIVE", now, now
+        );
+    }
+
+    private Long insertPost(Long writerId, Long zoneId, String status, LocalDateTime createdAt) {
+        return insertAndReturnKey(
+                """
+                INSERT INTO post (member_id, resident_type, zone_id, content, latitude, longitude,
+                                  status, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                writerId, "RESIDENT", zoneId, "게시글 본문", 37.4979, 127.0276, status, createdAt, createdAt
+        );
+    }
+
+    private Long insertAndReturnKey(String sql, Object... args) {
+        KeyHolder keyHolder = new GeneratedKeyHolder();
+        jdbcTemplate.update(connection -> {
+            PreparedStatement ps = connection.prepareStatement(sql, Statement.RETURN_GENERATED_KEYS);
+            for (int i = 0; i < args.length; i++) {
+                ps.setObject(i + 1, args[i]);
+            }
+            return ps;
+        }, keyHolder);
+        return keyHolder.getKey().longValue();
+    }
+}

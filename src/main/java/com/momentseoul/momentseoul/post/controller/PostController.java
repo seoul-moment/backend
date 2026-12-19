@@ -1,0 +1,53 @@
+package com.momentseoul.momentseoul.post.controller;
+
+import com.momentseoul.momentseoul.auth.util.LoginMemberId;
+import com.momentseoul.momentseoul.global.response.ApiResponse;
+import com.momentseoul.momentseoul.global.swagger.post.PostControllerDoc;
+import com.momentseoul.momentseoul.post.controller.dto.request.PostCreateRequest;
+import com.momentseoul.momentseoul.post.controller.dto.response.PostAvailabilityResponse;
+import com.momentseoul.momentseoul.post.controller.dto.response.PostCreateResponse;
+import com.momentseoul.momentseoul.post.service.PostService;
+import com.momentseoul.momentseoul.zone.domain.Zone;
+import com.momentseoul.momentseoul.zone.resolver.CurrentLocation;
+import com.momentseoul.momentseoul.zone.resolver.CurrentZone;
+import lombok.RequiredArgsConstructor;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+@RestController
+@RequestMapping("/api/v1/posts")
+@RequiredArgsConstructor
+public class PostController implements PostControllerDoc {
+
+    private final PostService postService;
+
+    @Override
+    @GetMapping("/availability")
+    public ApiResponse<PostAvailabilityResponse> checkAvailability(
+            @LoginMemberId Long memberId,
+            @CurrentZone Zone zone
+    ) {
+        return ApiResponse.success(postService.checkAvailability(memberId, zone.getZoneId()));
+    }
+
+    @Override
+    @PostMapping
+    public ApiResponse<PostCreateResponse> createPost(
+            @LoginMemberId Long memberId,
+            @CurrentZone CurrentLocation location,
+            @RequestBody PostCreateRequest request
+    ) {
+        Long postId = postService.createPost(
+                memberId,
+                location.zone().getZoneId(),
+                location.latitude(),
+                location.longitude(),
+                request.content(),
+                request.imageUrls()
+        );
+        return ApiResponse.success(PostCreateResponse.of(postId));
+    }
+}

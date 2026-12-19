@@ -189,8 +189,22 @@ class SecurityConfigTest {
     @Test
     @DisplayName("회원가입 경로는 인증 토큰 없이 접근할 수 있다.")
     void publicEndpoint_signup_allowsWithoutToken() throws Exception {
-        // given & when & then
-        mockMvc.perform(post("/api/v1/members"))
+        // given
+        String body = """
+                {
+                  "email": "security-signup@example.com",
+                  "nickname": "보안테스트",
+                  "password": "password1234",
+                  "birthDate": "1998-05-10",
+                  "gender": "MALE",
+                  "zoneId": null
+                }
+                """;
+
+        // when & then
+        mockMvc.perform(post("/api/v1/members")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.result").value("SUCCESS"));
     }
@@ -252,7 +266,8 @@ class SecurityConfigTest {
     @DisplayName("이메일 중복 확인 경로는 인증 토큰 없이 접근할 수 있다.")
     void publicEndpoint_checkEmail_allowsWithoutToken() throws Exception {
         // given & when & then
-        mockMvc.perform(get("/api/v1/members/check-email"))
+        mockMvc.perform(get("/api/v1/members/check-email")
+                        .param("email", "user@example.com"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.result").value("SUCCESS"));
     }
@@ -261,7 +276,8 @@ class SecurityConfigTest {
     @DisplayName("닉네임 중복 확인 경로는 인증 토큰 없이 접근할 수 있다.")
     void publicEndpoint_checkNickname_allowsWithoutToken() throws Exception {
         // given & when & then
-        mockMvc.perform(get("/api/v1/members/check-nickname"))
+        mockMvc.perform(get("/api/v1/members/check-nickname")
+                        .param("nickname", "user"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.result").value("SUCCESS"));
     }
@@ -436,11 +452,6 @@ class SecurityConfigTest {
             return ApiResponse.success();
         }
 
-        @PostMapping("/api/v1/members")
-        ApiResponse<Void> signup() {
-            return ApiResponse.success();
-        }
-
         @PostMapping("/api/v1/auth/login")
         ApiResponse<Void> login() {
             return ApiResponse.success();
@@ -448,16 +459,6 @@ class SecurityConfigTest {
 
         @PostMapping("/api/v1/auth/reissue")
         ApiResponse<Void> reissue() {
-            return ApiResponse.success();
-        }
-
-        @GetMapping("/api/v1/members/check-email")
-        ApiResponse<Void> checkEmail() {
-            return ApiResponse.success();
-        }
-
-        @GetMapping("/api/v1/members/check-nickname")
-        ApiResponse<Void> checkNickname() {
             return ApiResponse.success();
         }
 
