@@ -44,6 +44,19 @@ class CurrentZoneArgumentResolverTest {
     }
 
     @Test
+    @DisplayName("@CurrentZone이 붙은 CurrentLocation 타입 파라미터는 지원한다.")
+    void supportsParameter_annotatedCurrentLocation_returnsTrue() throws Exception {
+        // given
+        MethodParameter parameter = methodParameter("requiredLocation", CurrentLocation.class);
+
+        // when
+        boolean supported = resolver.supportsParameter(parameter);
+
+        // then
+        assertThat(supported).isTrue();
+    }
+
+    @Test
     @DisplayName("@CurrentZone 어노테이션이 없는 Zone 파라미터는 지원하지 않는다.")
     void supportsParameter_unannotatedZone_returnsFalse() throws Exception {
         // given
@@ -190,6 +203,80 @@ class CurrentZoneArgumentResolverTest {
         verify(zoneService).findZone(37.4979, 127.0276);
     }
 
+    @Test
+    @DisplayName("CurrentLocation 파라미터에 유효한 위치 헤더가 전달되면 좌표와 Zone을 함께 반환한다.")
+    void resolveArgument_requiredLocation_returnsCurrentLocationWithCoordinatesAndZone() throws Exception {
+        // given
+        MethodParameter parameter = methodParameter("requiredLocation", CurrentLocation.class);
+        Zone expectedZone = mock(Zone.class);
+        when(zoneService.verifyZone(37.4979, 127.0276)).thenReturn(expectedZone);
+
+        MockHttpServletRequest request = new MockHttpServletRequest();
+        request.addHeader("X-Latitude", "37.4979");
+        request.addHeader("X-Longitude", "127.0276");
+
+        // when
+        CurrentLocation result = (CurrentLocation) resolver.resolveArgument(
+                parameter, null, new ServletWebRequest(request), null);
+
+        // then
+        assertThat(result.latitude()).isEqualTo(37.4979);
+        assertThat(result.longitude()).isEqualTo(127.0276);
+        assertThat(result.zone()).isSameAs(expectedZone);
+    }
+
+    @Test
+    @DisplayName("headerRequired=false이고 두 위치 헤더가 모두 누락되면 CurrentLocation.empty()를 반환한다.")
+    void resolveArgument_optionalHeaderMissingBothHeaders_returnsEmptyCurrentLocation() throws Exception {
+        // given
+        MethodParameter parameter = methodParameter("optionalHeaderLocation", CurrentLocation.class);
+        MockHttpServletRequest request = new MockHttpServletRequest();
+
+        // when
+        CurrentLocation result = (CurrentLocation) resolver.resolveArgument(
+                parameter, null, new ServletWebRequest(request), null);
+
+        // then
+        assertThat(result).isEqualTo(CurrentLocation.empty());
+        assertThat(result.hasCoordinates()).isFalse();
+    }
+
+    @Test
+    @DisplayName("headerRequired=false여도 위치 헤더 중 하나만 전달되면 MISSING_LOCATION_HEADER 예외가 발생한다.")
+    void resolveArgument_optionalHeaderMissingOneHeader_throwsMissingLocationHeader() throws Exception {
+        // given
+        MethodParameter parameter = methodParameter("optionalHeaderLocation", CurrentLocation.class);
+        MockHttpServletRequest request = new MockHttpServletRequest();
+        request.addHeader("X-Latitude", "37.4979");
+
+        // when & then
+        assertThatThrownBy(() -> resolver.resolveArgument(parameter, null, new ServletWebRequest(request), null))
+                .isInstanceOf(CoreException.class)
+                .extracting(e -> ((CoreException) e).getErrorCode())
+                .isEqualTo(ZoneError.MISSING_LOCATION_HEADER);
+    }
+
+    @Test
+    @DisplayName("headerRequired=false, required=false이고 서울 외 지역 좌표이면 좌표만 채워진 CurrentLocation을 반환한다.")
+    void resolveArgument_optionalHeaderOutsideSeoul_returnsLocationWithNullZone() throws Exception {
+        // given
+        MethodParameter parameter = methodParameter("optionalHeaderLocation", CurrentLocation.class);
+        when(zoneService.findZone(35.1796, 129.0756)).thenReturn(Optional.empty());
+
+        MockHttpServletRequest request = new MockHttpServletRequest();
+        request.addHeader("X-Latitude", "35.1796");
+        request.addHeader("X-Longitude", "129.0756");
+
+        // when
+        CurrentLocation result = (CurrentLocation) resolver.resolveArgument(
+                parameter, null, new ServletWebRequest(request), null);
+
+        // then
+        assertThat(result.latitude()).isEqualTo(35.1796);
+        assertThat(result.longitude()).isEqualTo(129.0756);
+        assertThat(result.zone()).isNull();
+    }
+
     private MethodParameter methodParameter(String methodName, Class<?> paramType) throws Exception {
         Method method = SampleController.class.getDeclaredMethod(methodName, paramType);
         return new MethodParameter(method, 0);
@@ -201,7 +288,13 @@ class CurrentZoneArgumentResolverTest {
         void requiredZone(@CurrentZone Zone zone) {
         }
 
+        void requiredLocation(@CurrentZone CurrentLocation location) {
+        }
+
         void optionalZone(@CurrentZone(required = false) Zone zone) {
+        }
+
+        void optionalHeaderLocation(@CurrentZone(required = false, headerRequired = false) CurrentLocation location) {
         }
 
         void unannotatedZone(Zone zone) {
