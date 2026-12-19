@@ -20,8 +20,12 @@ public class CurrentZoneArgumentResolver implements HandlerMethodArgumentResolve
 
     @Override
     public boolean supportsParameter(MethodParameter parameter) {
-        return parameter.hasParameterAnnotation(CurrentZone.class)
-                && Zone.class.isAssignableFrom(parameter.getParameterType());
+        if (!parameter.hasParameterAnnotation(CurrentZone.class)) {
+            return false;
+        }
+        Class<?> parameterType = parameter.getParameterType();
+        return Zone.class.isAssignableFrom(parameterType)
+                || CurrentLocation.class.isAssignableFrom(parameterType);
     }
 
     @Override
@@ -31,24 +35,38 @@ public class CurrentZoneArgumentResolver implements HandlerMethodArgumentResolve
             NativeWebRequest webRequest,
             WebDataBinderFactory binderFactory
     ) {
+        CurrentZone annotation = parameter.getParameterAnnotation(CurrentZone.class);
+        boolean required = annotation == null || annotation.required();
+        boolean headerRequired = annotation == null || annotation.headerRequired();
+
         String latitudeHeader = webRequest.getHeader("X-Latitude");
         String longitudeHeader = webRequest.getHeader("X-Longitude");
 
-        if (latitudeHeader == null || latitudeHeader.isBlank()
-                || longitudeHeader == null || longitudeHeader.isBlank()) {
+        boolean latitudeBlank = latitudeHeader == null || latitudeHeader.isBlank();
+        boolean longitudeBlank = longitudeHeader == null || longitudeHeader.isBlank();
+
+        if (latitudeBlank && longitudeBlank && !headerRequired) {
+            return isCurrentLocation(parameter) ? CurrentLocation.empty() : null;
+        }
+        if (latitudeBlank || longitudeBlank) {
             throw new CoreException(ZoneError.MISSING_LOCATION_HEADER);
         }
 
         double latitude = parseCoordinate(latitudeHeader);
         double longitude = parseCoordinate(longitudeHeader);
 
-        CurrentZone annotation = parameter.getParameterAnnotation(CurrentZone.class);
-        boolean required = annotation == null || annotation.required();
+        Zone zone = required
+                ? zoneService.verifyZone(latitude, longitude)
+                : zoneService.findZone(latitude, longitude).orElse(null);
 
-        if (required) {
-            return zoneService.verifyZone(latitude, longitude);
+        if (isCurrentLocation(parameter)) {
+            return new CurrentLocation(latitude, longitude, zone);
         }
-        return zoneService.findZone(latitude, longitude).orElse(null);
+        return zone;
+    }
+
+    private boolean isCurrentLocation(MethodParameter parameter) {
+        return CurrentLocation.class.isAssignableFrom(parameter.getParameterType());
     }
 
     private double parseCoordinate(String rawValue) {

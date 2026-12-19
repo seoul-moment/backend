@@ -10,4 +10,6 @@ import java.lang.annotation.Target;
 public @interface CurrentZone {
 
     boolean required() default true;
+
+    boolean headerRequired() default true;
 }
