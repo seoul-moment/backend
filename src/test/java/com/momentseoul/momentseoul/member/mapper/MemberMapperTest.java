@@ -181,6 +181,63 @@ class MemberMapperTest {
         assertThat(result.orElseThrow().getZoneId()).isNull();
     }
 
+    @Test
+    @DisplayName("등록 동네를 포함한 회원을 저장하면 PK가 생성되고 DB에서 동일하게 조회된다.")
+    void save_memberWithZone_savesAndGeneratesMemberId() {
+        // given
+        Long zoneId = insertZone("강남구");
+        Member member = Member.create(
+                "signup@example.com",
+                "가입유저",
+                "$2a$10$encodedPassword",
+                LocalDate.of(1998, 5, 10),
+                Gender.MALE,
+                zoneId
+        );
+
+        // when
+        memberMapper.save(member);
+
+        // then
+        assertThat(member.getMemberId()).isNotNull();
+        Member saved = memberMapper.findById(member.getMemberId()).orElseThrow();
+        assertThat(saved.getEmail()).isEqualTo("signup@example.com");
+        assertThat(saved.getNickname()).isEqualTo("가입유저");
+        assertThat(saved.getPassword()).isEqualTo("$2a$10$encodedPassword");
+        assertThat(saved.getProfileImageUrl()).isEqualTo("/images/default-profile.png");
+        assertThat(saved.getBirthDate()).isEqualTo(LocalDate.of(1998, 5, 10));
+        assertThat(saved.getGender()).isEqualTo(Gender.MALE);
+        assertThat(saved.getZoneId()).isEqualTo(zoneId);
+        assertThat(saved.getStatus()).isEqualTo(MemberStatus.ACTIVE);
+        assertThat(saved.getCreatedAt()).isNotNull();
+        assertThat(saved.getUpdatedAt()).isNotNull();
+        assertThat(saved.getDeletedAt()).isNull();
+    }
+
+    @Test
+    @DisplayName("서울 비거주(zoneId가 null) 회원을 저장하면 DB에 zone_id가 NULL로 저장된다.")
+    void save_memberWithoutZone_savesNullZoneId() {
+        // given
+        Member member = Member.create(
+                "visitor@example.com",
+                "비거주유저",
+                "$2a$10$encodedPassword",
+                LocalDate.of(2000, 1, 1),
+                Gender.FEMALE,
+                null
+        );
+
+        // when
+        memberMapper.save(member);
+
+        // then
+        assertThat(member.getMemberId()).isNotNull();
+        Member saved = memberMapper.findById(member.getMemberId()).orElseThrow();
+        assertThat(saved.getZoneId()).isNull();
+        assertThat(saved.getGender()).isEqualTo(Gender.FEMALE);
+        assertThat(saved.getStatus()).isEqualTo(MemberStatus.ACTIVE);
+    }
+
     private Long insertMember(String email, String nickname, String status) {
         LocalDateTime now = LocalDateTime.now();
         String sql = """
