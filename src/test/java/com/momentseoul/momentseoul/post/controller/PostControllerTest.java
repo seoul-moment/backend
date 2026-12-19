@@ -311,6 +311,133 @@ class PostControllerTest {
                 .andExpect(jsonPath("$.error.code").value(CommonError.UNAUTHORIZED.getCode()));
     }
 
+    // ===================== GET /api/v1/posts/{postId} =====================
+
+    @Test
+    @DisplayName("현재 Zone의 게시글을 조회하면 200 OK와 상세 정보를 반환하고 작성 좌표는 응답에 포함하지 않는다.")
+    void getPost_sameZone_returnsDetailWithoutCoordinates() throws Exception {
+        // given
+        Long postId = insertPost(memberId, gangnamZoneId, LocalDateTime.now().minusHours(1));
+        String imageUrl = validImageUrl("jpg");
+        insertImage(postId, imageUrl, 0);
+
+        // when & then
+        mockMvc.perform(get("/api/v1/posts/{postId}", postId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
+                        .header("X-Latitude", GANGNAM_LAT)
+                        .header("X-Longitude", GANGNAM_LNG))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.result").value("SUCCESS"))
+                .andExpect(jsonPath("$.data.postId").value(postId))
+                .andExpect(jsonPath("$.data.authorNickname").value("member1"))
+                .andExpect(jsonPath("$.data.residentType").value("RESIDENT"))
+                .andExpect(jsonPath("$.data.content").value("게시글 본문"))
+                .andExpect(jsonPath("$.data.imageUrls.length()").value(1))
+                .andExpect(jsonPath("$.data.imageUrls[0]").value(imageUrl))
+                .andExpect(jsonPath("$.data.likeCount").value(0))
+                .andExpect(jsonPath("$.data.liked").value(false))
+                .andExpect(jsonPath("$.data.mine").value(true))
+                .andExpect(jsonPath("$.data.edited").value(false))
+                .andExpect(jsonPath("$.data.latitude").doesNotExist())
+                .andExpect(jsonPath("$.data.longitude").doesNotExist());
+    }
+
+    @Test
+    @DisplayName("게시글 작성 시각을 +09:00 오프셋 형식으로 반환한다.")
+    void getPost_returnsCreatedAtWithKstOffset() throws Exception {
+        // given
+        LocalDateTime createdAt = LocalDateTime.now().truncatedTo(ChronoUnit.SECONDS).minusHours(1);
+        Long postId = insertPost(memberId, gangnamZoneId, createdAt);
+
+        // when
+        MvcResult result = mockMvc.perform(get("/api/v1/posts/{postId}", postId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
+                        .header("X-Latitude", GANGNAM_LAT)
+                        .header("X-Longitude", GANGNAM_LNG))
+                .andExpect(status().isOk())
+                .andReturn();
+
+        // then
+        String responseCreatedAt = readJson(result).path("data").path("createdAt").asString();
+        assertThat(responseCreatedAt).endsWith("+09:00");
+        assertThat(OffsetDateTime.parse(responseCreatedAt)).isEqualTo(toKst(createdAt));
+    }
+
+    @Test
+    @DisplayName("다른 Zone에서 게시글을 조회하면 403 상태와 P_005 에러를 반환한다.")
+    void getPost_otherZone_returns403() throws Exception {
+        // given
+        Long postId = insertPost(memberId, gangnamZoneId, LocalDateTime.now().minusHours(1));
+
+        // when & then
+        mockMvc.perform(get("/api/v1/posts/{postId}", postId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
+                        .header("X-Latitude", MAPO_LAT)
+                        .header("X-Longitude", MAPO_LNG))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.result").value("ERROR"))
+                .andExpect(jsonPath("$.error.code").value(PostError.ZONE_MISMATCH.getCode()));
+    }
+
+    @Test
+    @DisplayName("삭제된 게시글을 조회하면 404 상태와 P_003 에러를 반환한다.")
+    void getPost_deletedPost_returns404() throws Exception {
+        // given
+        Long postId = insertPost(memberId, gangnamZoneId, LocalDateTime.now().minusHours(1));
+        jdbcTemplate.update("UPDATE post SET status = 'DELETED' WHERE post_id = ?", postId);
+
+        // when & then
+        mockMvc.perform(get("/api/v1/posts/{postId}", postId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
+                        .header("X-Latitude", GANGNAM_LAT)
+                        .header("X-Longitude", GANGNAM_LNG))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.result").value("ERROR"))
+                .andExpect(jsonPath("$.error.code").value(PostError.NOT_FOUND.getCode()));
+    }
+
+    @Test
+    @DisplayName("존재하지 않는 게시글을 조회하면 404 상태와 P_003 에러를 반환한다.")
+    void getPost_nonExistingPost_returns404() throws Exception {
+        // when & then
+        mockMvc.perform(get("/api/v1/posts/{postId}", 999L)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
+                        .header("X-Latitude", GANGNAM_LAT)
+                        .header("X-Longitude", GANGNAM_LNG))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.result").value("ERROR"))
+                .andExpect(jsonPath("$.error.code").value(PostError.NOT_FOUND.getCode()));
+    }
+
+    @Test
+    @DisplayName("위치 헤더 없이 게시글을 조회하면 400 상태와 Z_001 에러를 반환한다.")
+    void getPost_missingLocationHeader_returns400() throws Exception {
+        // given
+        Long postId = insertPost(memberId, gangnamZoneId, LocalDateTime.now().minusHours(1));
+
+        // when & then
+        mockMvc.perform(get("/api/v1/posts/{postId}", postId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.result").value("ERROR"))
+                .andExpect(jsonPath("$.error.code").value(ZoneError.MISSING_LOCATION_HEADER.getCode()));
+    }
+
+    @Test
+    @DisplayName("인증 토큰 없이 게시글을 조회하면 401 상태와 UNAUTHORIZED 에러를 반환한다.")
+    void getPost_unauthenticated_returns401() throws Exception {
+        // given
+        Long postId = insertPost(memberId, gangnamZoneId, LocalDateTime.now().minusHours(1));
+
+        // when & then
+        mockMvc.perform(get("/api/v1/posts/{postId}", postId)
+                        .header("X-Latitude", GANGNAM_LAT)
+                        .header("X-Longitude", GANGNAM_LNG))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.result").value("ERROR"))
+                .andExpect(jsonPath("$.error.code").value(CommonError.UNAUTHORIZED.getCode()));
+    }
+
     // ===================== 테스트 헬퍼 =====================
 
     private String toJson(Object value) {
@@ -355,6 +482,13 @@ class PostControllerTest {
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 writerId, "RESIDENT", zoneId, "게시글 본문", 37.4981, 127.0285, "ACTIVE", createdAt, createdAt
+        );
+    }
+
+    private void insertImage(Long postId, String imageUrl, int displayOrder) {
+        jdbcTemplate.update(
+                "INSERT INTO post_image (post_id, image_url, display_order) VALUES (?, ?, ?)",
+                postId, imageUrl, displayOrder
         );
     }
 
