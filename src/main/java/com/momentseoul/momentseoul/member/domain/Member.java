@@ -1,7 +1,5 @@
 package com.momentseoul.momentseoul.member.domain;
 
-import static java.util.Objects.requireNonNull;
-
 import com.momentseoul.momentseoul.global.error.CoreException;
 import com.momentseoul.momentseoul.member.exception.MemberError;
 import java.time.LocalDate;
@@ -38,14 +36,16 @@ public class Member {
         validateEmail(email);
         validateNickname(nickname);
         validateEncodedPassword(password);
+        validateBirthDate(birthDate);
+        validateGender(gender);
 
         Member member = new Member();
         member.email = email;
         member.nickname = nickname;
         member.password = password;
         member.profileImageUrl = "/images/default-profile.png";
-        member.birthDate = requireNonNull(birthDate);
-        member.gender = requireNonNull(gender);
+        member.birthDate = birthDate;
+        member.gender = gender;
         member.zoneId = zoneId;
         member.status = MemberStatus.ACTIVE;
 
@@ -143,6 +143,18 @@ public class Member {
     public static void validatePassword(String rawPassword) {
         if (rawPassword == null || rawPassword.length() < 8) {
             throw new CoreException(MemberError.INVALID_PASSWORD);
+        }
+    }
+
+    public static void validateBirthDate(LocalDate birthDate) {
+        if (birthDate == null) {
+            throw new CoreException(MemberError.INVALID_MEMBER_INFO);
+        }
+    }
+
+    public static void validateGender(Gender gender) {
+        if (gender == null) {
+            throw new CoreException(MemberError.INVALID_MEMBER_INFO);
         }
     }
 

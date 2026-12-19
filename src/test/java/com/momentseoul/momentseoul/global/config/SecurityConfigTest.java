@@ -189,8 +189,22 @@ class SecurityConfigTest {
     @Test
     @DisplayName("회원가입 경로는 인증 토큰 없이 접근할 수 있다.")
     void publicEndpoint_signup_allowsWithoutToken() throws Exception {
-        // given & when & then
-        mockMvc.perform(post("/api/v1/members"))
+        // given
+        String body = """
+                {
+                  "email": "security-signup@example.com",
+                  "nickname": "보안테스트",
+                  "password": "password1234",
+                  "birthDate": "1998-05-10",
+                  "gender": "MALE",
+                  "zoneId": null
+                }
+                """;
+
+        // when & then
+        mockMvc.perform(post("/api/v1/members")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.result").value("SUCCESS"));
     }
@@ -435,11 +449,6 @@ class SecurityConfigTest {
         @PreAuthorize("hasRole('ADMIN')")
         @GetMapping("/api/v1/admin/only")
         ApiResponse<Void> adminOnly() {
-            return ApiResponse.success();
-        }
-
-        @PostMapping("/api/v1/members")
-        ApiResponse<Void> signup() {
             return ApiResponse.success();
         }
 

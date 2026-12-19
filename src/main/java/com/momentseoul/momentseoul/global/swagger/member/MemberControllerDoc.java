@@ -2,16 +2,58 @@ package com.momentseoul.momentseoul.global.swagger.member;
 
 import com.momentseoul.momentseoul.global.error.CommonError;
 import com.momentseoul.momentseoul.global.swagger.ApiErrorCodes;
+import com.momentseoul.momentseoul.member.controller.dto.request.MemberSignUpRequest;
 import com.momentseoul.momentseoul.member.controller.dto.response.DuplicateCheckResponse;
+import com.momentseoul.momentseoul.member.controller.dto.response.MemberSignUpResponse;
 import com.momentseoul.momentseoul.member.exception.MemberError;
+import com.momentseoul.momentseoul.zone.exception.ZoneError;
+import com.momentseoul.momentseoul.zone.resolver.CurrentLocation;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.Parameters;
+import io.swagger.v3.oas.annotations.enums.ParameterIn;
+import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.security.SecurityRequirements;
 import io.swagger.v3.oas.annotations.tags.Tag;
 
 @Tag(name = "Members", description = "👤 회원 API - 회원가입, 중복 확인, 내 정보 조회·수정, 탈퇴 API")
 public interface MemberControllerDoc {
+
+    @Operation(
+            summary = "회원가입",
+            description = "이메일, 닉네임, 비밀번호, 생년월일, 성별, 등록 동네를 검증해 회원을 생성합니다. "
+                    + "등록 동네(zoneId)를 선택한 경우 X-Latitude·X-Longitude 헤더의 좌표로 Zone을 재판정해 일치 여부를 검증하며, "
+                    + "서울 비거주(zoneId: null)는 위치 헤더 없이도 가입할 수 있습니다."
+    )
+    @SecurityRequirements
+    @Parameters({
+            @Parameter(in = ParameterIn.HEADER, name = "X-Latitude", required = false,
+                    description = "현재 위치 위도 (등록 동네 선택 시 필수)", example = "37.4979", schema = @Schema(type = "number")),
+            @Parameter(in = ParameterIn.HEADER, name = "X-Longitude", required = false,
+                    description = "현재 위치 경도 (등록 동네 선택 시 필수)", example = "127.0276", schema = @Schema(type = "number"))
+    })
+    @ApiResponse(responseCode = "200", description = "회원가입 성공")
+    @ApiErrorCodes(
+            member = {
+                    MemberError.INVALID_EMAIL,
+                    MemberError.DUPLICATE_EMAIL,
+                    MemberError.INVALID_NICKNAME,
+                    MemberError.DUPLICATE_NICKNAME,
+                    MemberError.INVALID_PASSWORD,
+                    MemberError.INVALID_MEMBER_INFO
+            },
+            zone = {
+                    ZoneError.MISSING_LOCATION_HEADER,
+                    ZoneError.INVALID_COORDINATE,
+                    ZoneError.OUT_OF_SERVICE_AREA
+            },
+            common = {CommonError.INVALID_REQUEST}
+    )
+    com.momentseoul.momentseoul.global.response.ApiResponse<MemberSignUpResponse> signUp(
+            @Parameter(hidden = true) CurrentLocation location,
+            MemberSignUpRequest request
+    );
 
     @Operation(
             summary = "이메일 중복 확인",
