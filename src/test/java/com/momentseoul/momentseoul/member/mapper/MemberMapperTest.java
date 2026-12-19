@@ -156,6 +156,36 @@ class MemberMapperTest {
     }
 
     @Test
+    @DisplayName("존재하는 이메일로 조회하면 비밀번호와 상태를 포함한 회원 정보를 반환한다.")
+    void findByEmail_existingEmail_returnsMember() {
+        // given
+        Long memberId = insertMember("user@example.com", "모먼트유저", "ACTIVE");
+
+        // when
+        Optional<Member> result = memberMapper.findByEmail("user@example.com");
+
+        // then
+        Member member = result.orElseThrow();
+        assertThat(member.getMemberId()).isEqualTo(memberId);
+        assertThat(member.getEmail()).isEqualTo("user@example.com");
+        assertThat(member.getPassword()).isNotBlank();
+        assertThat(member.getStatus()).isEqualTo(MemberStatus.ACTIVE);
+    }
+
+    @Test
+    @DisplayName("존재하지 않는 이메일로 조회하면 빈 Optional을 반환한다.")
+    void findByEmail_nonExistingEmail_returnsEmpty() {
+        // given
+        insertMember("other@example.com", "다른유저", "ACTIVE");
+
+        // when
+        Optional<Member> result = memberMapper.findByEmail("user@example.com");
+
+        // then
+        assertThat(result).isEmpty();
+    }
+
+    @Test
     @DisplayName("존재하지 않는 회원 ID로 조회하면 빈 Optional을 반환한다.")
     void findById_nonExistingMember_returnsEmpty() {
         // given
