@@ -18,4 +18,6 @@ public interface MemberMapper {
     );
 
     Optional<Member> findById(@Param("memberId") Long memberId);
+
+    void save(Member member);
 }

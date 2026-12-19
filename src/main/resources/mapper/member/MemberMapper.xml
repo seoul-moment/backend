@@ -34,4 +34,11 @@
         WHERE member_id = #{memberId}
     </select>
 
+    <insert id="save" useGeneratedKeys="true" keyProperty="memberId">
+        INSERT INTO member (email, nickname, password, profile_image_url, birth_date, gender,
+        zone_id, status, created_at, updated_at)
+        VALUES (#{email}, #{nickname}, #{password}, #{profileImageUrl}, #{birthDate}, #{gender},
+        #{zoneId}, #{status}, #{createdAt}, #{updatedAt})
+    </insert>
+
 </mapper>
