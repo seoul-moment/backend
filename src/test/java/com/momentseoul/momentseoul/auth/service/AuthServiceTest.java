@@ -10,7 +10,9 @@ import com.momentseoul.momentseoul.member.exception.MemberError;
 import com.momentseoul.momentseoul.support.ServiceTest;
 import java.sql.PreparedStatement;
 import java.sql.Statement;
+import java.time.Duration;
 import java.time.LocalDateTime;
+import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import lombok.RequiredArgsConstructor;
 import org.junit.jupiter.api.DisplayName;
@@ -158,6 +160,37 @@ class AuthServiceTest {
                 .isInstanceOf(CoreException.class)
                 .extracting(e -> ((CoreException) e).getErrorCode())
                 .isEqualTo(MemberError.INVALID_CREDENTIALS);
+    }
+
+    @Test
+    @DisplayName("로그아웃하면 Redis에 저장된 회원의 Refresh Token이 삭제된다.")
+    void logout_loggedInMember_deletesRefreshToken() {
+        // given
+        Long memberId = insertMember(EMAIL, RAW_PASSWORD);
+        authService.login(EMAIL, RAW_PASSWORD);
+
+        // when
+        authService.logout(memberId, UUID.randomUUID().toString(), Duration.ofMinutes(10));
+
+        // then
+        assertThat(redisTemplate.hasKey("refresh-token:" + memberId)).isFalse();
+    }
+
+    @Test
+    @DisplayName("로그아웃하면 Access Token의 jti가 남은 만료 시간만큼 블랙리스트에 등록된다.")
+    void logout_loggedInMember_blacklistsAccessTokenWithRemainingTtl() {
+        // given
+        Long memberId = insertMember(EMAIL, RAW_PASSWORD);
+        String jti = UUID.randomUUID().toString();
+
+        // when
+        authService.logout(memberId, jti, Duration.ofMinutes(10));
+
+        // then
+        String blacklistKey = "access-token:blacklist:" + jti;
+        assertThat(redisTemplate.hasKey(blacklistKey)).isTrue();
+        Long ttl = redisTemplate.getExpire(blacklistKey, TimeUnit.SECONDS);
+        assertThat(ttl).isNotNull().isPositive().isLessThanOrEqualTo(600L);
     }
 
     private Long insertMember(String email, String rawPassword) {
