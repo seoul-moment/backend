@@ -87,6 +87,26 @@ class MemberTest {
     }
 
     @Test
+    @DisplayName("생년월일이 null이면 회원 생성 시 INVALID_MEMBER_INFO 예외가 발생한다.")
+    void create_nullBirthDate_throwsInvalidMemberInfo() {
+        // given & when & then
+        assertThatThrownBy(() -> Member.create("user@example.com", "모먼트유저", "$2a$10$encoded", null, Gender.MALE, 1L))
+                .isInstanceOf(CoreException.class)
+                .extracting(e -> ((CoreException) e).getErrorCode())
+                .isEqualTo(MemberError.INVALID_MEMBER_INFO);
+    }
+
+    @Test
+    @DisplayName("성별이 null이면 회원 생성 시 INVALID_MEMBER_INFO 예외가 발생한다.")
+    void create_nullGender_throwsInvalidMemberInfo() {
+        // given & when & then
+        assertThatThrownBy(() -> Member.create("user@example.com", "모먼트유저", "$2a$10$encoded", LocalDate.of(1998, 5, 10), null, 1L))
+                .isInstanceOf(CoreException.class)
+                .extracting(e -> ((CoreException) e).getErrorCode())
+                .isEqualTo(MemberError.INVALID_MEMBER_INFO);
+    }
+
+    @Test
     @DisplayName("원본 비밀번호가 8자 미만이면 INVALID_PASSWORD 예외가 발생한다.")
     void validatePassword_shorterThan8_throwsInvalidPassword() {
         // given
