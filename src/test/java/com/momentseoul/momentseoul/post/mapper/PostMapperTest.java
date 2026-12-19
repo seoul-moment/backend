@@ -3,6 +3,7 @@ package com.momentseoul.momentseoul.post.mapper;
 import com.momentseoul.momentseoul.member.domain.ResidentType;
 import com.momentseoul.momentseoul.post.domain.Post;
 import com.momentseoul.momentseoul.post.domain.PostImage;
+import com.momentseoul.momentseoul.post.domain.PostStatus;
 import com.momentseoul.momentseoul.support.RepositoryTest;
 import lombok.RequiredArgsConstructor;
 import org.junit.jupiter.api.BeforeEach;
@@ -144,6 +145,105 @@ class PostMapperTest {
         assertThat(result).contains(sameZoneCreatedAt);
     }
 
+    // ===================== findById =====================
+
+    @Test
+    @DisplayName("ACTIVE 게시글을 조회하면 저장된 필드가 Post 도메인으로 매핑된다.")
+    void findById_activePost_returnsPost() {
+        // given
+        LocalDateTime createdAt = LocalDateTime.of(2026, 12, 15, 10, 0);
+        Long postId = insertPost(memberId, zoneId, "ACTIVE", createdAt);
+
+        // when
+        Optional<Post> result = postMapper.findById(postId);
+
+        // then
+        assertThat(result).hasValueSatisfying(post -> {
+            assertThat(post.getPostId()).isEqualTo(postId);
+            assertThat(post.getMemberId()).isEqualTo(memberId);
+            assertThat(post.getZoneId()).isEqualTo(zoneId);
+            assertThat(post.getResidentType()).isEqualTo(ResidentType.RESIDENT);
+            assertThat(post.getContent()).isEqualTo("게시글 본문");
+            assertThat(post.getStatus()).isEqualTo(PostStatus.ACTIVE);
+            assertThat(post.getCreatedAt()).isEqualTo(createdAt);
+            assertThat(post.getUpdatedAt()).isEqualTo(createdAt);
+        });
+    }
+
+    @Test
+    @DisplayName("삭제된 게시글을 조회하면 빈 Optional을 반환한다.")
+    void findById_deletedPost_returnsEmpty() {
+        // given
+        Long postId = insertPost(memberId, zoneId, "DELETED", LocalDateTime.of(2026, 12, 15, 10, 0));
+
+        // when
+        Optional<Post> result = postMapper.findById(postId);
+
+        // then
+        assertThat(result).isEmpty();
+    }
+
+    @Test
+    @DisplayName("존재하지 않는 게시글을 조회하면 빈 Optional을 반환한다.")
+    void findById_nonExistingPost_returnsEmpty() {
+        // when
+        Optional<Post> result = postMapper.findById(999L);
+
+        // then
+        assertThat(result).isEmpty();
+    }
+
+    // ===================== findImageUrlsByPostId =====================
+
+    @Test
+    @DisplayName("이미지를 저장 순서와 다르게 넣어도 display_order 오름차순으로 URL을 반환한다.")
+    void findImageUrlsByPostId_unorderedImages_returnsUrlsOrderedByDisplayOrder() {
+        // given
+        Long postId = insertPost(memberId, zoneId, "ACTIVE", LocalDateTime.of(2026, 12, 15, 10, 0));
+        insertImage(postId, "https://storage.test/bucket/c.webp", 2);
+        insertImage(postId, "https://storage.test/bucket/a.jpg", 0);
+        insertImage(postId, "https://storage.test/bucket/b.png", 1);
+
+        // when
+        List<String> result = postMapper.findImageUrlsByPostId(postId);
+
+        // then
+        assertThat(result).containsExactly(
+                "https://storage.test/bucket/a.jpg",
+                "https://storage.test/bucket/b.png",
+                "https://storage.test/bucket/c.webp"
+        );
+    }
+
+    @Test
+    @DisplayName("다른 게시글의 이미지는 조회 결과에 포함되지 않는다.")
+    void findImageUrlsByPostId_otherPostImages_areExcluded() {
+        // given
+        Long postId = insertPost(memberId, zoneId, "ACTIVE", LocalDateTime.of(2026, 12, 15, 10, 0));
+        Long otherPostId = insertPost(memberId, zoneId, "ACTIVE", LocalDateTime.of(2026, 12, 16, 10, 0));
+        insertImage(postId, "https://storage.test/bucket/mine.jpg", 0);
+        insertImage(otherPostId, "https://storage.test/bucket/other.jpg", 0);
+
+        // when
+        List<String> result = postMapper.findImageUrlsByPostId(postId);
+
+        // then
+        assertThat(result).containsExactly("https://storage.test/bucket/mine.jpg");
+    }
+
+    @Test
+    @DisplayName("이미지가 없는 게시글이면 빈 리스트를 반환한다.")
+    void findImageUrlsByPostId_noImage_returnsEmptyList() {
+        // given
+        Long postId = insertPost(memberId, zoneId, "ACTIVE", LocalDateTime.of(2026, 12, 15, 10, 0));
+
+        // when
+        List<String> result = postMapper.findImageUrlsByPostId(postId);
+
+        // then
+        assertThat(result).isNotNull().isEmpty();
+    }
+
     // ===================== 테스트 데이터 헬퍼 =====================
 
     private Long insertZone(String zoneName) {
@@ -178,6 +278,13 @@ class PostMapperTest {
         );
     }
 
+    private void insertImage(Long postId, String imageUrl, int displayOrder) {
+        jdbcTemplate.update(
+                "INSERT INTO post_image (post_id, image_url, display_order) VALUES (?, ?, ?)",
+                postId, imageUrl, displayOrder
+        );
+    }
+
     private Long insertAndReturnKey(String sql, Object... args) {
         KeyHolder keyHolder = new GeneratedKeyHolder();
         jdbcTemplate.update(connection -> {
@@ -190,3 +297,4 @@ class PostMapperTest {
         return keyHolder.getKey().longValue();
     }
 }
+
