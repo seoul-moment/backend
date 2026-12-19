@@ -119,6 +119,10 @@ public class Member {
         return isInactive() ? "탈퇴한 회원" : this.nickname;
     }
 
+    public String getDisplayProfileImageUrl() {
+        return isInactive() ? "/images/default-profile.png" : this.profileImageUrl;
+    }
+
     public void validateActive() {
         if (isInactive()) {
             throw new CoreException(MemberError.INACTIVE_MEMBER);

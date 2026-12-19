@@ -19,4 +19,8 @@ public interface PostMapper {
             @Param("memberId") Long memberId,
             @Param("zoneId") Long zoneId
     );
+
+    Optional<Post> findById(@Param("postId") Long postId);
+
+    List<String> findImageUrlsByPostId(@Param("postId") Long postId);
 }

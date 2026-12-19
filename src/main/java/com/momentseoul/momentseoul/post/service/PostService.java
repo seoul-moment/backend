@@ -7,10 +7,12 @@ import com.momentseoul.momentseoul.member.domain.ResidentType;
 import com.momentseoul.momentseoul.member.exception.MemberError;
 import com.momentseoul.momentseoul.member.mapper.MemberMapper;
 import com.momentseoul.momentseoul.post.controller.dto.response.PostAvailabilityResponse;
+import com.momentseoul.momentseoul.post.controller.dto.response.PostDetailResponse;
 import com.momentseoul.momentseoul.post.domain.Post;
 import com.momentseoul.momentseoul.post.domain.PostImage;
 import com.momentseoul.momentseoul.post.exception.PostError;
 import com.momentseoul.momentseoul.post.mapper.PostMapper;
+import com.momentseoul.momentseoul.postlike.mapper.PostLikeMapper;
 import java.time.Clock;
 import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
@@ -28,6 +30,7 @@ public class PostService {
 
     private final PostMapper postMapper;
     private final MemberMapper memberMapper;
+    private final PostLikeMapper postLikeMapper;
     private final ImageUrlValidator imageUrlValidator;
     private final Clock clock;
 
@@ -84,6 +87,32 @@ public class PostService {
         }
 
         return post.getPostId();
+    }
+
+    // ===================== 게시글 상세 조회 =====================
+
+    @Transactional(readOnly = true)
+    public PostDetailResponse getPost(Long memberId, Long zoneId, String zoneName, Long postId) {
+        // 1. 게시글 조회 → 없거나 삭제된 글이면 404
+        Post post = postMapper.findById(postId)
+                .orElseThrow(() -> new CoreException(PostError.NOT_FOUND));
+
+        // 2. 열람 가능 여부 검증 → 다른 Zone의 글이면 403
+        post.validateReadableIn(zoneId);
+
+        // 3. 작성자 조회 (탈퇴 회원도 row는 남아 있으므로 조회됨)
+        Member author = memberMapper.findById(post.getMemberId())
+                .orElseThrow(() -> new CoreException(MemberError.NOT_FOUND));
+
+        // 4. 이미지 URL 목록 (display_order 순)
+        List<String> imageUrls = postMapper.findImageUrlsByPostId(postId);
+
+        // 5. 좋아요 수 / 요청 회원의 좋아요 여부
+        long likeCount = postLikeMapper.countByPostId(postId);
+        boolean liked = postLikeMapper.existsByPostIdAndMemberId(postId, memberId);
+
+        // 6. 응답 DTO 변환 (2번 검증으로 현재 Zone = 게시글 Zone이 보장되므로 현재 Zone 이름을 그대로 사용)
+        return PostDetailResponse.of(post, zoneName, author, imageUrls, likeCount, liked, memberId, clock.getZone());
     }
 
     // ===================== 내부 헬퍼 =====================

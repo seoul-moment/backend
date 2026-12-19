@@ -346,6 +346,50 @@ class MemberTest {
                 .isEqualTo(MemberError.INACTIVE_MEMBER);
     }
 
+    @Test
+    @DisplayName("활성 회원의 표시용 프로필 이미지는 저장된 프로필 이미지 URL이다.")
+    void getDisplayProfileImageUrl_activeMember_returnsStoredUrl() {
+        // given
+        Member member = createPersistedMember(1L, 10L);
+        String uploadedUrl = "https://cdn.momentseoul.com/profiles/1.png";
+        member.changeProfileImage(uploadedUrl);
+
+        // when
+        String displayUrl = member.getDisplayProfileImageUrl();
+
+        // then
+        assertThat(displayUrl).isEqualTo(uploadedUrl);
+    }
+
+    @Test
+    @DisplayName("프로필 이미지를 바꾸지 않은 활성 회원의 표시용 프로필 이미지는 기본 이미지다.")
+    void getDisplayProfileImageUrl_activeMemberWithDefaultImage_returnsDefaultImage() {
+        // given
+        Member member = createPersistedMember(1L, 10L);
+
+        // when
+        String displayUrl = member.getDisplayProfileImageUrl();
+
+        // then
+        assertThat(displayUrl).isEqualTo("/images/default-profile.png");
+    }
+
+    @Test
+    @DisplayName("탈퇴 회원은 저장된 프로필 이미지가 있어도 표시용 프로필 이미지로 기본 이미지를 반환한다.")
+    void getDisplayProfileImageUrl_inactiveMember_returnsDefaultImage() {
+        // given
+        Member member = createPersistedMember(42L, 10L);
+        member.changeProfileImage("https://cdn.momentseoul.com/profiles/42.png");
+        member.withdraw();
+
+        // when
+        String displayUrl = member.getDisplayProfileImageUrl();
+
+        // then
+        assertThat(member.getProfileImageUrl()).isEqualTo("https://cdn.momentseoul.com/profiles/42.png");
+        assertThat(displayUrl).isEqualTo("/images/default-profile.png");
+    }
+
     private Member createPersistedMember(Long memberId, Long zoneId) {
         Member member = Member.create(
                 "user" + memberId + "@example.com",
