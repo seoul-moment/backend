@@ -1,32 +1,56 @@
 package com.momentseoul.momentseoul.member.controller;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.momentseoul.momentseoul.auth.util.JwtTokenProvider;
 import com.momentseoul.momentseoul.global.error.CommonError;
+import com.momentseoul.momentseoul.member.controller.dto.request.MemberSignUpRequest;
+import com.momentseoul.momentseoul.member.domain.Gender;
 import com.momentseoul.momentseoul.member.exception.MemberError;
 import com.momentseoul.momentseoul.support.ApiTest;
+import com.momentseoul.momentseoul.zone.exception.ZoneError;
+import java.sql.Date;
 import java.sql.PreparedStatement;
 import java.sql.Statement;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.Map;
+import javax.sql.DataSource;
 import lombok.RequiredArgsConstructor;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.springframework.core.io.ClassPathResource;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
 import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.jdbc.support.KeyHolder;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 
 @ApiTest
 @RequiredArgsConstructor
 class MemberControllerTest {
 
+    private static final String GANGNAM_LAT = "37.4981";
+    private static final String GANGNAM_LNG = "127.0285";
+    private static final String OUTSIDE_SEOUL_LAT = "35.1796";
+    private static final String OUTSIDE_SEOUL_LNG = "129.0756";
+
     private final MockMvc mockMvc;
     private final JwtTokenProvider jwtTokenProvider;
     private final JdbcTemplate jdbcTemplate;
+    private final DataSource dataSource;
+    private final PasswordEncoder passwordEncoder;
+    private final ObjectMapper objectMapper;
 
     @Test
     @DisplayName("사용 가능한 이메일로 중복 확인을 요청하면 200 OK와 available: true를 반환한다.")
@@ -224,6 +248,362 @@ class MemberControllerTest {
                 .andExpect(jsonPath("$.paths['/api/v1/members/check-nickname'].get.responses['400'].content['application/json'].examples['M_003'].value.error.code").value(MemberError.INVALID_NICKNAME.getCode()))
                 .andExpect(jsonPath("$.paths['/api/v1/members/check-nickname'].get.responses['400'].content['application/json'].examples['G_002'].value.error.code").value(CommonError.INVALID_REQUEST.getCode()))
                 .andExpect(jsonPath("$.paths['/api/v1/members/check-nickname'].get.responses['401'].content['application/json'].examples['G_004'].value.error.code").value(CommonError.UNAUTHORIZED.getCode()));
+    }
+
+    @Test
+    @DisplayName("현재 위치 Zone과 일치하는 등록 동네로 회원가입하면 200 OK와 memberId를 반환하고 DB에 해싱된 비밀번호와 기본 프로필 이미지로 저장된다.")
+    void signUp_withMatchingZone_returns200AndSavesMemberInDb() throws Exception {
+        // given
+        loadZoneData();
+        Long gangnamZoneId = findZoneId("강남구");
+        LocalDate birthDate = LocalDate.of(1998, 5, 10);
+        String body = toJson(new MemberSignUpRequest(
+                "newuser@example.com", "모먼트서울", "password1234", birthDate, Gender.MALE, gangnamZoneId
+        ));
+
+        // when
+        MvcResult result = mockMvc.perform(post("/api/v1/members")
+                        .header("X-Latitude", GANGNAM_LAT)
+                        .header("X-Longitude", GANGNAM_LNG)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.result").value("SUCCESS"))
+                .andExpect(jsonPath("$.data.memberId").isNumber())
+                .andExpect(jsonPath("$.error").doesNotExist())
+                .andReturn();
+
+        // then
+        long memberId = readJson(result).path("data").path("memberId").asLong();
+        Map<String, Object> saved = jdbcTemplate.queryForMap(
+                """
+                SELECT email, nickname, password, profile_image_url, birth_date, gender, zone_id, status
+                FROM member
+                WHERE member_id = ?
+                """,
+                memberId
+        );
+        assertThat(saved.get("email")).isEqualTo("newuser@example.com");
+        assertThat(saved.get("nickname")).isEqualTo("모먼트서울");
+        String encodedPassword = (String) saved.get("password");
+        assertThat(encodedPassword).isNotEqualTo("password1234");
+        assertThat(passwordEncoder.matches("password1234", encodedPassword)).isTrue();
+        assertThat(saved.get("profile_image_url")).isEqualTo("/images/default-profile.png");
+        assertThat(((Date) saved.get("birth_date")).toLocalDate()).isEqualTo(birthDate);
+        assertThat(saved.get("gender")).isEqualTo("MALE");
+        assertThat(saved.get("zone_id")).isEqualTo(gangnamZoneId);
+        assertThat(saved.get("status")).isEqualTo("ACTIVE");
+    }
+
+    @Test
+    @DisplayName("서울 비거주(zoneId: null)로 위치 헤더 없이 회원가입하면 200 OK를 반환하고 DB에 zone_id가 NULL로 저장된다.")
+    void signUp_nonSeoulResidentWithoutLocationHeaders_returns200AndSavesNullZoneId() throws Exception {
+        // given
+        String body = toJson(new MemberSignUpRequest(
+                "visitor@example.com", "서울방문객", "password1234", LocalDate.of(2000, 1, 1), Gender.FEMALE, null
+        ));
+
+        // when
+        MvcResult result = mockMvc.perform(post("/api/v1/members")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.result").value("SUCCESS"))
+                .andExpect(jsonPath("$.data.memberId").isNumber())
+                .andExpect(jsonPath("$.error").doesNotExist())
+                .andReturn();
+
+        // then
+        long memberId = readJson(result).path("data").path("memberId").asLong();
+        Map<String, Object> saved = jdbcTemplate.queryForMap(
+                "SELECT zone_id, status FROM member WHERE member_id = ?",
+                memberId
+        );
+        assertThat(saved.get("zone_id")).isNull();
+        assertThat(saved.get("status")).isEqualTo("ACTIVE");
+    }
+
+    @Test
+    @DisplayName("회원가입 요청에 유효하지 않은 Bearer 토큰 헤더가 포함되어도 401로 차단되지 않는다.")
+    void signUp_withInvalidBearerToken_allowsRequest() throws Exception {
+        // given
+        String body = toJson(new MemberSignUpRequest(
+                "public@example.com", "공개유저", "password1234", LocalDate.of(1998, 5, 10), Gender.MALE, null
+        ));
+
+        // when & then
+        mockMvc.perform(post("/api/v1/members")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer invalid-or-expired-token")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.result").value("SUCCESS"))
+                .andExpect(jsonPath("$.data.memberId").isNumber());
+    }
+
+    @Test
+    @DisplayName("이메일 형식이 올바르지 않으면 회원가입 시 400 상태와 INVALID_EMAIL 에러를 반환한다.")
+    void signUp_invalidEmail_returns400InvalidEmail() throws Exception {
+        // given
+        String body = toJson(new MemberSignUpRequest(
+                "invalid-email", "모먼트서울", "password1234", LocalDate.of(1998, 5, 10), Gender.MALE, null
+        ));
+
+        // when & then
+        mockMvc.perform(post("/api/v1/members")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.result").value("ERROR"))
+                .andExpect(jsonPath("$.error.code").value(MemberError.INVALID_EMAIL.getCode()));
+    }
+
+    @Test
+    @DisplayName("이미 사용 중인 이메일로 회원가입하면 400 상태와 DUPLICATE_EMAIL 에러를 반환한다.")
+    void signUp_duplicateEmail_returns400DuplicateEmail() throws Exception {
+        // given
+        insertMember("taken@example.com", "기존유저");
+        String body = toJson(new MemberSignUpRequest(
+                "taken@example.com", "새유저", "password1234", LocalDate.of(1998, 5, 10), Gender.MALE, null
+        ));
+
+        // when & then
+        mockMvc.perform(post("/api/v1/members")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.result").value("ERROR"))
+                .andExpect(jsonPath("$.error.code").value(MemberError.DUPLICATE_EMAIL.getCode()));
+    }
+
+    @Test
+    @DisplayName("닉네임이 규칙에 맞지 않으면 회원가입 시 400 상태와 INVALID_NICKNAME 에러를 반환한다.")
+    void signUp_invalidNickname_returns400InvalidNickname() throws Exception {
+        // given
+        String body = toJson(new MemberSignUpRequest(
+                "user@example.com", "공백 닉네임", "password1234", LocalDate.of(1998, 5, 10), Gender.MALE, null
+        ));
+
+        // when & then
+        mockMvc.perform(post("/api/v1/members")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.result").value("ERROR"))
+                .andExpect(jsonPath("$.error.code").value(MemberError.INVALID_NICKNAME.getCode()));
+    }
+
+    @Test
+    @DisplayName("이미 사용 중인 닉네임으로 회원가입하면 400 상태와 DUPLICATE_NICKNAME 에러를 반환한다.")
+    void signUp_duplicateNickname_returns400DuplicateNickname() throws Exception {
+        // given
+        insertMember("existing@example.com", "중복닉네임");
+        String body = toJson(new MemberSignUpRequest(
+                "new@example.com", "중복닉네임", "password1234", LocalDate.of(1998, 5, 10), Gender.MALE, null
+        ));
+
+        // when & then
+        mockMvc.perform(post("/api/v1/members")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.result").value("ERROR"))
+                .andExpect(jsonPath("$.error.code").value(MemberError.DUPLICATE_NICKNAME.getCode()));
+    }
+
+    @Test
+    @DisplayName("비밀번호가 8자 미만이면 회원가입 시 400 상태와 INVALID_PASSWORD 에러를 반환한다.")
+    void signUp_shortPassword_returns400InvalidPassword() throws Exception {
+        // given
+        String body = toJson(new MemberSignUpRequest(
+                "user@example.com", "모먼트서울", "1234567", LocalDate.of(1998, 5, 10), Gender.MALE, null
+        ));
+
+        // when & then
+        mockMvc.perform(post("/api/v1/members")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.result").value("ERROR"))
+                .andExpect(jsonPath("$.error.code").value(MemberError.INVALID_PASSWORD.getCode()));
+    }
+
+    @Test
+    @DisplayName("생년월일이 누락되면 회원가입 시 400 상태와 INVALID_MEMBER_INFO 에러를 반환한다.")
+    void signUp_missingBirthDate_returns400InvalidMemberInfo() throws Exception {
+        // given
+        String body = toJson(new MemberSignUpRequest(
+                "user@example.com", "모먼트서울", "password1234", null, Gender.MALE, null
+        ));
+
+        // when & then
+        mockMvc.perform(post("/api/v1/members")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.result").value("ERROR"))
+                .andExpect(jsonPath("$.error.code").value(MemberError.INVALID_MEMBER_INFO.getCode()));
+    }
+
+    @Test
+    @DisplayName("성별이 누락되면 회원가입 시 400 상태와 INVALID_MEMBER_INFO 에러를 반환한다.")
+    void signUp_missingGender_returns400InvalidMemberInfo() throws Exception {
+        // given
+        String body = toJson(new MemberSignUpRequest(
+                "user@example.com", "모먼트서울", "password1234", LocalDate.of(1998, 5, 10), null, null
+        ));
+
+        // when & then
+        mockMvc.perform(post("/api/v1/members")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.result").value("ERROR"))
+                .andExpect(jsonPath("$.error.code").value(MemberError.INVALID_MEMBER_INFO.getCode()));
+    }
+
+    @Test
+    @DisplayName("등록 동네를 선택했지만 위치 헤더 없이 요청하면 400 상태와 Z_001 에러를 반환한다.")
+    void signUp_withZoneIdWithoutLocationHeaders_returns400MissingLocationHeader() throws Exception {
+        // given
+        loadZoneData();
+        Long gangnamZoneId = findZoneId("강남구");
+        String body = toJson(new MemberSignUpRequest(
+                "user@example.com", "모먼트서울", "password1234", LocalDate.of(1998, 5, 10), Gender.MALE, gangnamZoneId
+        ));
+
+        // when & then
+        mockMvc.perform(post("/api/v1/members")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.result").value("ERROR"))
+                .andExpect(jsonPath("$.error.code").value(ZoneError.MISSING_LOCATION_HEADER.getCode()));
+    }
+
+    @Test
+    @DisplayName("등록 동네를 선택했지만 위치 헤더가 숫자가 아니면 400 상태와 Z_002 에러를 반환한다.")
+    void signUp_withZoneIdAndNonNumericCoordinate_returns400InvalidCoordinate() throws Exception {
+        // given
+        loadZoneData();
+        Long gangnamZoneId = findZoneId("강남구");
+        String body = toJson(new MemberSignUpRequest(
+                "user@example.com", "모먼트서울", "password1234", LocalDate.of(1998, 5, 10), Gender.MALE, gangnamZoneId
+        ));
+
+        // when & then
+        mockMvc.perform(post("/api/v1/members")
+                        .header("X-Latitude", "not-a-number")
+                        .header("X-Longitude", GANGNAM_LNG)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.result").value("ERROR"))
+                .andExpect(jsonPath("$.error.code").value(ZoneError.INVALID_COORDINATE.getCode()));
+    }
+
+    @Test
+    @DisplayName("등록 동네를 선택했지만 현재 위치가 서울 서비스 지역 밖이면 403 상태와 Z_003 에러를 반환한다.")
+    void signUp_withZoneIdAndOutOfServiceArea_returns403OutOfServiceArea() throws Exception {
+        // given
+        loadZoneData();
+        Long gangnamZoneId = findZoneId("강남구");
+        String body = toJson(new MemberSignUpRequest(
+                "user@example.com", "모먼트서울", "password1234", LocalDate.of(1998, 5, 10), Gender.MALE, gangnamZoneId
+        ));
+
+        // when & then
+        mockMvc.perform(post("/api/v1/members")
+                        .header("X-Latitude", OUTSIDE_SEOUL_LAT)
+                        .header("X-Longitude", OUTSIDE_SEOUL_LNG)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.result").value("ERROR"))
+                .andExpect(jsonPath("$.error.code").value(ZoneError.OUT_OF_SERVICE_AREA.getCode()));
+    }
+
+    @Test
+    @DisplayName("선택한 등록 동네가 현재 좌표로 판정된 Zone과 다르면 400 상태와 M_010 에러를 반환한다.")
+    void signUp_withZoneIdMismatchCurrentZone_returns400InvalidMemberInfo() throws Exception {
+        // given
+        loadZoneData();
+        Long mapoZoneId = findZoneId("마포구");
+        String body = toJson(new MemberSignUpRequest(
+                "user@example.com", "모먼트서울", "password1234", LocalDate.of(1998, 5, 10), Gender.MALE, mapoZoneId
+        ));
+
+        // when & then
+        mockMvc.perform(post("/api/v1/members")
+                        .header("X-Latitude", GANGNAM_LAT)
+                        .header("X-Longitude", GANGNAM_LNG)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.result").value("ERROR"))
+                .andExpect(jsonPath("$.error.code").value(MemberError.INVALID_MEMBER_INFO.getCode()));
+    }
+
+    @Test
+    @DisplayName("유효하지 않은 성별 값으로 요청하면 400 상태와 INVALID_REQUEST 에러를 반환한다.")
+    void signUp_invalidGenderEnum_returns400InvalidRequest() throws Exception {
+        // given
+        String body = """
+                {
+                  "email": "user@example.com",
+                  "nickname": "모먼트서울",
+                  "password": "password1234",
+                  "birthDate": "1998-05-10",
+                  "gender": "UNKNOWN",
+                  "zoneId": null
+                }
+                """;
+
+        // when & then
+        mockMvc.perform(post("/api/v1/members")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.result").value("ERROR"))
+                .andExpect(jsonPath("$.error.code").value(CommonError.INVALID_REQUEST.getCode()));
+    }
+
+    @Test
+    @DisplayName("OpenAPI 명세(/v3/api-docs)에 회원가입 API가 Members 태그와 공개 보안 설정, 에러 예시로 문서화된다.")
+    void apiDocs_includesSignUpEndpoint() throws Exception {
+        // given & when & then
+        mockMvc.perform(get("/v3/api-docs"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.paths['/api/v1/members'].post.tags[0]").value("Members"))
+                .andExpect(jsonPath("$.paths['/api/v1/members'].post.summary").value("회원가입"))
+                .andExpect(jsonPath("$.paths['/api/v1/members'].post.security").isEmpty())
+                .andExpect(jsonPath("$.paths['/api/v1/members'].post.responses['200'].content['application/json']").exists())
+                .andExpect(jsonPath("$.paths['/api/v1/members'].post.responses['400'].content['application/json'].examples['M_001'].value.error.code").value(MemberError.INVALID_EMAIL.getCode()))
+                .andExpect(jsonPath("$.paths['/api/v1/members'].post.responses['400'].content['application/json'].examples['M_002'].value.error.code").value(MemberError.DUPLICATE_EMAIL.getCode()))
+                .andExpect(jsonPath("$.paths['/api/v1/members'].post.responses['400'].content['application/json'].examples['M_003'].value.error.code").value(MemberError.INVALID_NICKNAME.getCode()))
+                .andExpect(jsonPath("$.paths['/api/v1/members'].post.responses['400'].content['application/json'].examples['M_004'].value.error.code").value(MemberError.DUPLICATE_NICKNAME.getCode()))
+                .andExpect(jsonPath("$.paths['/api/v1/members'].post.responses['400'].content['application/json'].examples['M_005'].value.error.code").value(MemberError.INVALID_PASSWORD.getCode()))
+                .andExpect(jsonPath("$.paths['/api/v1/members'].post.responses['400'].content['application/json'].examples['M_010'].value.error.code").value(MemberError.INVALID_MEMBER_INFO.getCode()))
+                .andExpect(jsonPath("$.paths['/api/v1/members'].post.responses['400'].content['application/json'].examples['Z_001'].value.error.code").value(ZoneError.MISSING_LOCATION_HEADER.getCode()))
+                .andExpect(jsonPath("$.paths['/api/v1/members'].post.responses['400'].content['application/json'].examples['Z_002'].value.error.code").value(ZoneError.INVALID_COORDINATE.getCode()))
+                .andExpect(jsonPath("$.paths['/api/v1/members'].post.responses['400'].content['application/json'].examples['G_002'].value.error.code").value(CommonError.INVALID_REQUEST.getCode()))
+                .andExpect(jsonPath("$.paths['/api/v1/members'].post.responses['403'].content['application/json'].examples['Z_003'].value.error.code").value(ZoneError.OUT_OF_SERVICE_AREA.getCode()));
+    }
+
+    private String toJson(Object value) {
+        return objectMapper.writeValueAsString(value);
+    }
+
+    private JsonNode readJson(MvcResult result) throws Exception {
+        return objectMapper.readTree(result.getResponse().getContentAsString());
+    }
+
+    private void loadZoneData() {
+        new ResourceDatabasePopulator(new ClassPathResource("sql/zone-data.sql")).execute(dataSource);
+    }
+
+    private Long findZoneId(String zoneName) {
+        return jdbcTemplate.queryForObject("SELECT zone_id FROM zone WHERE zone_name = ?", Long.class, zoneName);
     }
 
     private Long insertMember(String email, String nickname) {
