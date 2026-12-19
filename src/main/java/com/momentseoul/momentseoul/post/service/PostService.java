@@ -92,12 +92,12 @@ public class PostService {
     // ===================== 게시글 상세 조회 =====================
 
     @Transactional(readOnly = true)
-    public PostDetailResponse getPost(Long memberId, Long zoneId, Long postId) {
+    public PostDetailResponse getPost(Long memberId, Long zoneId, String zoneName, Long postId) {
         // 1. 게시글 조회 → 없거나 삭제된 글이면 404
         Post post = postMapper.findById(postId)
                 .orElseThrow(() -> new CoreException(PostError.NOT_FOUND));
 
-        // 2. 열람 가능 여부 검증 (삭제 여부 → Zone 일치 순서)
+        // 2. 열람 가능 여부 검증 → 다른 Zone의 글이면 403
         post.validateReadableIn(zoneId);
 
         // 3. 작성자 조회 (탈퇴 회원도 row는 남아 있으므로 조회됨)
@@ -111,8 +111,8 @@ public class PostService {
         long likeCount = postLikeMapper.countByPostId(postId);
         boolean liked = postLikeMapper.existsByPostIdAndMemberId(postId, memberId);
 
-        // 6. 응답 DTO 변환
-        return PostDetailResponse.of(post, author, imageUrls, likeCount, liked, memberId, clock.getZone());
+        // 6. 응답 DTO 변환 (2번 검증으로 현재 Zone = 게시글 Zone이 보장되므로 현재 Zone 이름을 그대로 사용)
+        return PostDetailResponse.of(post, zoneName, author, imageUrls, likeCount, liked, memberId, clock.getZone());
     }
 
     // ===================== 내부 헬퍼 =====================

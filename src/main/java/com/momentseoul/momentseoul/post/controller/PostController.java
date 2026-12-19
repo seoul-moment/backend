@@ -60,6 +60,6 @@ public class PostController implements PostControllerDoc {
             @CurrentZone Zone zone,
             @PathVariable Long postId
     ) {
-        return ApiResponse.success(postService.getPost(memberId, zone.getZoneId(), postId));
+        return ApiResponse.success(postService.getPost(memberId, zone.getZoneId(), zone.getZoneName(), postId));
     }
 }
