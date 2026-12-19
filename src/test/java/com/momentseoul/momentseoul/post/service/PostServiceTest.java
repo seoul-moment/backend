@@ -3,8 +3,10 @@ package com.momentseoul.momentseoul.post.service;
 import com.momentseoul.momentseoul.global.config.StorageProperties;
 import com.momentseoul.momentseoul.global.error.CoreException;
 import com.momentseoul.momentseoul.image.exception.ImageError;
+import com.momentseoul.momentseoul.member.domain.ResidentType;
 import com.momentseoul.momentseoul.member.exception.MemberError;
 import com.momentseoul.momentseoul.post.controller.dto.response.PostAvailabilityResponse;
+import com.momentseoul.momentseoul.post.controller.dto.response.PostDetailResponse;
 import com.momentseoul.momentseoul.post.exception.PostError;
 import com.momentseoul.momentseoul.support.FixedClockTestConfiguration;
 import com.momentseoul.momentseoul.support.ServiceTest;
@@ -257,6 +259,210 @@ class PostServiceTest {
                 .isEqualTo(MemberError.INACTIVE_MEMBER);
     }
 
+    // ===================== getPost - 성공 =====================
+
+    @Test
+    @DisplayName("현재 Zone의 게시글을 조회하면 본문·작성자·이미지·작성 시각(+09:00)을 반환한다.")
+    void getPost_sameZone_returnsDetail() {
+        // given
+        Long postId = insertPost(memberId, zoneId, "ACTIVE", NOW.minusHours(1));
+        insertImage(postId, "https://storage.test/bucket/b.png", 1);
+        insertImage(postId, "https://storage.test/bucket/a.jpg", 0);
+
+        // when
+        PostDetailResponse response = postService.getPost(memberId, zoneId, postId);
+
+        // then
+        assertThat(response.postId()).isEqualTo(postId);
+        assertThat(response.content()).isEqualTo("게시글 본문");
+        assertThat(response.authorNickname()).isEqualTo("member1");
+        assertThat(response.imageUrls()).containsExactly(
+                "https://storage.test/bucket/a.jpg",
+                "https://storage.test/bucket/b.png"
+        );
+        assertThat(response.createdAt())
+                .isEqualTo(OffsetDateTime.of(NOW.minusHours(1), ZoneOffset.ofHours(9)));
+    }
+
+    @Test
+    @DisplayName("작성자가 탈퇴했으면 작성자 닉네임을 '탈퇴한 회원'으로 반환한다.")
+    void getPost_inactiveAuthor_returnsWithdrawnNickname() {
+        // given
+        Long withdrawnAuthorId = insertMember("member2", zoneId, "INACTIVE");
+        Long postId = insertPost(withdrawnAuthorId, zoneId, "ACTIVE", NOW.minusHours(1));
+
+        // when
+        PostDetailResponse response = postService.getPost(memberId, zoneId, postId);
+
+        // then
+        assertThat(response.authorNickname()).isEqualTo("탈퇴한 회원");
+    }
+
+    @Test
+    @DisplayName("다른 회원의 글을 조회하면 요청자가 아닌 작성자의 닉네임을 반환한다.")
+    void getPost_otherMembersPost_returnsAuthorNickname() {
+        // given
+        Long authorId = insertMember("writer", zoneId, "ACTIVE");
+        Long postId = insertPost(authorId, zoneId, "ACTIVE", NOW.minusHours(1));
+
+        // when
+        PostDetailResponse response = postService.getPost(memberId, zoneId, postId);
+
+        // then
+        assertThat(response.authorNickname()).isEqualTo("writer");
+    }
+
+    @Test
+    @DisplayName("작성 후 작성자의 등록 동네가 바뀌어도 작성 시점에 저장된 residentType을 반환한다.")
+    void getPost_authorChangedZone_returnsSnapshotResidentType() {
+        // given
+        Long postId = insertPost(memberId, zoneId, "ACTIVE", NOW.minusHours(1)); // resident_type = RESIDENT
+        jdbcTemplate.update("UPDATE member SET zone_id = ? WHERE member_id = ?", otherZoneId, memberId);
+
+        // when
+        PostDetailResponse response = postService.getPost(memberId, zoneId, postId);
+
+        // then
+        assertThat(response.residentType()).isEqualTo(ResidentType.RESIDENT);
+    }
+
+    @Test
+    @DisplayName("좋아요한 게시글을 조회하면 좋아요 수와 liked=true를 반환한다.")
+    void getPost_likedByRequester_returnsLikeCountAndLikedTrue() {
+        // given
+        Long postId = insertPost(memberId, zoneId, "ACTIVE", NOW.minusHours(1));
+        Long otherMemberId = insertMember("member2", zoneId, "ACTIVE");
+        insertLike(postId, memberId);
+        insertLike(postId, otherMemberId);
+
+        // when
+        PostDetailResponse response = postService.getPost(memberId, zoneId, postId);
+
+        // then
+        assertThat(response.likeCount()).isEqualTo(2);
+        assertThat(response.liked()).isTrue();
+    }
+
+    @Test
+    @DisplayName("좋아요하지 않은 게시글을 조회하면 liked=false를 반환한다.")
+    void getPost_notLikedByRequester_returnsLikedFalse() {
+        // given
+        Long postId = insertPost(memberId, zoneId, "ACTIVE", NOW.minusHours(1));
+        Long otherMemberId = insertMember("member2", zoneId, "ACTIVE");
+        insertLike(postId, otherMemberId);
+
+        // when
+        PostDetailResponse response = postService.getPost(memberId, zoneId, postId);
+
+        // then
+        assertThat(response.likeCount()).isEqualTo(1);
+        assertThat(response.liked()).isFalse();
+    }
+
+    @Test
+    @DisplayName("본인 글을 조회하면 mine=true를 반환한다.")
+    void getPost_ownPost_returnsMineTrue() {
+        // given
+        Long postId = insertPost(memberId, zoneId, "ACTIVE", NOW.minusHours(1));
+
+        // when
+        PostDetailResponse response = postService.getPost(memberId, zoneId, postId);
+
+        // then
+        assertThat(response.mine()).isTrue();
+    }
+
+    @Test
+    @DisplayName("다른 회원의 글을 조회하면 mine=false를 반환한다.")
+    void getPost_otherMembersPost_returnsMineFalse() {
+        // given
+        Long authorId = insertMember("member2", zoneId, "ACTIVE");
+        Long postId = insertPost(authorId, zoneId, "ACTIVE", NOW.minusHours(1));
+
+        // when
+        PostDetailResponse response = postService.getPost(memberId, zoneId, postId);
+
+        // then
+        assertThat(response.mine()).isFalse();
+    }
+
+    @Test
+    @DisplayName("수정 이력이 없는 글은 edited=false를 반환한다.")
+    void getPost_notEdited_returnsEditedFalse() {
+        // given
+        Long postId = insertPost(memberId, zoneId, "ACTIVE", NOW.minusHours(1));
+
+        // when
+        PostDetailResponse response = postService.getPost(memberId, zoneId, postId);
+
+        // then
+        assertThat(response.edited()).isFalse();
+    }
+
+    @Test
+    @DisplayName("updated_at이 created_at과 다르면 edited=true를 반환한다.")
+    void getPost_edited_returnsEditedTrue() {
+        // given
+        Long postId = insertPostWithUpdatedAt(memberId, zoneId, NOW.minusHours(2), NOW.minusHours(1));
+
+        // when
+        PostDetailResponse response = postService.getPost(memberId, zoneId, postId);
+
+        // then
+        assertThat(response.edited()).isTrue();
+    }
+
+    // ===================== getPost - 실패 =====================
+
+    @Test
+    @DisplayName("다른 Zone의 게시글을 조회하면 ZONE_MISMATCH 예외가 발생한다.")
+    void getPost_otherZone_throwsZoneMismatch() {
+        // given
+        Long postId = insertPost(memberId, otherZoneId, "ACTIVE", NOW.minusHours(1));
+
+        // when & then
+        assertThatThrownBy(() -> postService.getPost(memberId, zoneId, postId))
+                .isInstanceOf(CoreException.class)
+                .extracting(e -> ((CoreException) e).getErrorCode())
+                .isEqualTo(PostError.ZONE_MISMATCH);
+    }
+
+    @Test
+    @DisplayName("삭제된 게시글을 조회하면 NOT_FOUND 예외가 발생한다.")
+    void getPost_deletedPost_throwsNotFound() {
+        // given
+        Long postId = insertPost(memberId, zoneId, "DELETED", NOW.minusHours(1));
+
+        // when & then
+        assertThatThrownBy(() -> postService.getPost(memberId, zoneId, postId))
+                .isInstanceOf(CoreException.class)
+                .extracting(e -> ((CoreException) e).getErrorCode())
+                .isEqualTo(PostError.NOT_FOUND);
+    }
+
+    @Test
+    @DisplayName("다른 Zone의 삭제된 게시글을 조회하면 ZONE_MISMATCH가 아닌 NOT_FOUND 예외가 발생한다.")
+    void getPost_deletedPostInOtherZone_throwsNotFound() {
+        // given
+        Long postId = insertPost(memberId, otherZoneId, "DELETED", NOW.minusHours(1));
+
+        // when & then
+        assertThatThrownBy(() -> postService.getPost(memberId, zoneId, postId))
+                .isInstanceOf(CoreException.class)
+                .extracting(e -> ((CoreException) e).getErrorCode())
+                .isEqualTo(PostError.NOT_FOUND);
+    }
+
+    @Test
+    @DisplayName("존재하지 않는 게시글을 조회하면 NOT_FOUND 예외가 발생한다.")
+    void getPost_nonExistingPost_throwsNotFound() {
+        // when & then
+        assertThatThrownBy(() -> postService.getPost(memberId, zoneId, 999L))
+                .isInstanceOf(CoreException.class)
+                .extracting(e -> ((CoreException) e).getErrorCode())
+                .isEqualTo(PostError.NOT_FOUND);
+    }
+
     // ===================== 테스트 데이터 헬퍼 =====================
 
     private String validImageUrl(String extension) {
@@ -297,6 +503,31 @@ class PostServiceTest {
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 writerId, "RESIDENT", zoneId, "게시글 본문", LATITUDE, LONGITUDE, status, createdAt, createdAt
+        );
+    }
+
+    private Long insertPostWithUpdatedAt(Long writerId, Long zoneId, LocalDateTime createdAt, LocalDateTime updatedAt) {
+        return insertAndReturnKey(
+                """
+                INSERT INTO post (member_id, resident_type, zone_id, content, latitude, longitude,
+                                  status, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                writerId, "RESIDENT", zoneId, "게시글 본문", LATITUDE, LONGITUDE, "ACTIVE", createdAt, updatedAt
+        );
+    }
+
+    private void insertImage(Long postId, String imageUrl, int displayOrder) {
+        jdbcTemplate.update(
+                "INSERT INTO post_image (post_id, image_url, display_order) VALUES (?, ?, ?)",
+                postId, imageUrl, displayOrder
+        );
+    }
+
+    private void insertLike(Long postId, Long likerId) {
+        jdbcTemplate.update(
+                "INSERT INTO post_like (post_id, member_id, created_at) VALUES (?, ?, ?)",
+                postId, likerId, NOW
         );
     }
 
