@@ -141,6 +141,79 @@ class AuthControllerTest {
                 .andExpect(jsonPath("$.result").value("SUCCESS"));
     }
 
+    @Test
+    @DisplayName("로그인한 회원이 로그아웃하면 200 OK를 반환하고 Refresh Token 삭제와 Access Token 블랙리스트 등록이 반영된다.")
+    void logout_validAccessToken_returns200AndInvalidatesTokens() throws Exception {
+        // given
+        Long memberId = insertMember(EMAIL, RAW_PASSWORD);
+        JsonNode tokens = login(EMAIL, RAW_PASSWORD);
+        String accessToken = tokens.get("accessToken").asString();
+        String jti = jwtTokenProvider.decodeAccessToken(accessToken).getId();
+
+        // when
+        mockMvc.perform(post("/api/v1/auth/logout")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.result").value("SUCCESS"))
+                .andExpect(jsonPath("$.error").doesNotExist());
+
+        // then
+        assertThat(redisTemplate.hasKey("refresh-token:" + memberId)).isFalse();
+        assertThat(redisTemplate.hasKey("access-token:blacklist:" + jti)).isTrue();
+    }
+
+    @Test
+    @DisplayName("로그아웃한 Access Token으로 다시 요청하면 401 상태와 UNAUTHORIZED 에러를 반환한다.")
+    void logout_alreadyLoggedOutAccessToken_returns401Unauthorized() throws Exception {
+        // given
+        insertMember(EMAIL, RAW_PASSWORD);
+        String accessToken = login(EMAIL, RAW_PASSWORD).get("accessToken").asString();
+        mockMvc.perform(post("/api/v1/auth/logout")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken))
+                .andExpect(status().isOk());
+
+        // when & then
+        mockMvc.perform(post("/api/v1/auth/logout")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.result").value("ERROR"))
+                .andExpect(jsonPath("$.error.code").value(CommonError.UNAUTHORIZED.getCode()));
+    }
+
+    @Test
+    @DisplayName("Access Token 없이 로그아웃을 요청하면 401 상태와 UNAUTHORIZED 에러를 반환한다.")
+    void logout_withoutToken_returns401Unauthorized() throws Exception {
+        // given & when & then
+        mockMvc.perform(post("/api/v1/auth/logout"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.result").value("ERROR"))
+                .andExpect(jsonPath("$.error.code").value(CommonError.UNAUTHORIZED.getCode()));
+    }
+
+    @Test
+    @DisplayName("Refresh Token을 Bearer 헤더에 담아 로그아웃을 요청하면 401 상태를 반환하고 Refresh Token은 삭제되지 않는다.")
+    void logout_refreshTokenInBearerHeader_returns401() throws Exception {
+        // given
+        Long memberId = insertMember(EMAIL, RAW_PASSWORD);
+        String refreshToken = login(EMAIL, RAW_PASSWORD).get("refreshToken").asString();
+
+        // when & then
+        mockMvc.perform(post("/api/v1/auth/logout")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + refreshToken))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.error.code").value(CommonError.UNAUTHORIZED.getCode()));
+        assertThat(redisTemplate.opsForValue().get("refresh-token:" + memberId)).isEqualTo(refreshToken);
+    }
+
+    private JsonNode login(String email, String rawPassword) throws Exception {
+        MvcResult result = mockMvc.perform(post("/api/v1/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(new LoginRequest(email, rawPassword))))
+                .andExpect(status().isOk())
+                .andReturn();
+        return objectMapper.readTree(result.getResponse().getContentAsString()).get("data");
+    }
+
     private Long insertMember(String email, String rawPassword) {
         LocalDateTime now = LocalDateTime.now();
         String sql = """

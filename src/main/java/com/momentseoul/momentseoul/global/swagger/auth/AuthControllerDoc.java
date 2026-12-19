@@ -6,9 +6,11 @@ import com.momentseoul.momentseoul.global.error.CommonError;
 import com.momentseoul.momentseoul.global.swagger.ApiErrorCodes;
 import com.momentseoul.momentseoul.member.exception.MemberError;
 import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.security.SecurityRequirements;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import org.springframework.security.oauth2.jwt.Jwt;
 
 @Tag(name = "Authentication", description = "🔐 인증 API - 로그인, 로그아웃, 토큰 재발급 API")
 public interface AuthControllerDoc {
@@ -26,4 +28,13 @@ public interface AuthControllerDoc {
             common = {CommonError.INVALID_REQUEST}
     )
     com.momentseoul.momentseoul.global.response.ApiResponse<LoginResponse> login(LoginRequest request);
+
+    @Operation(
+            summary = "로그아웃",
+            description = "Redis에 저장된 Refresh Token을 삭제하고, 요청에 사용한 Access Token을 남은 만료 시간만큼 블랙리스트에 등록합니다. "
+                    + "로그아웃 이후 같은 Access Token으로 요청하면 401을 반환합니다."
+    )
+    @ApiResponse(responseCode = "200", description = "로그아웃 성공")
+    @ApiErrorCodes(common = {CommonError.UNAUTHORIZED})
+    com.momentseoul.momentseoul.global.response.ApiResponse<Void> logout(@Parameter(hidden = true) Jwt jwt);
 }

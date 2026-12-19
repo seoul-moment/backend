@@ -20,6 +20,10 @@ public class RefreshTokenRepository {
         return Optional.ofNullable(redisTemplate.opsForValue().get(key(memberId)));
     }
 
+    public void deleteByMemberId(Long memberId) {
+        redisTemplate.delete(key(memberId));
+    }
+
     private String key(Long memberId) {
         return "refresh-token:" + memberId;
     }

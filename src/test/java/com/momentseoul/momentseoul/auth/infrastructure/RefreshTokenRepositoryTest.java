@@ -60,4 +60,18 @@ class RefreshTokenRepositoryTest {
         // then
         assertThat(result).isEmpty();
     }
+
+    @Test
+    @DisplayName("회원의 Refresh Token을 삭제하면 Redis에서 해당 키가 제거된다.")
+    void deleteByMemberId_existingToken_removesFromRedis() {
+        // given
+        Long memberId = 1L;
+        refreshTokenRepository.save(memberId, "refresh-token-value", Duration.ofDays(14));
+
+        // when
+        refreshTokenRepository.deleteByMemberId(memberId);
+
+        // then
+        assertThat(redisTemplate.hasKey("refresh-token:" + memberId)).isFalse();
+    }
 }
