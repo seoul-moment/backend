@@ -6,6 +6,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.momentseoul.momentseoul.auth.controller.dto.request.LoginRequest;
+import com.momentseoul.momentseoul.auth.controller.dto.request.TokenReissueRequest;
 import com.momentseoul.momentseoul.auth.util.JwtTokenProvider;
 import com.momentseoul.momentseoul.global.error.CommonError;
 import com.momentseoul.momentseoul.member.exception.MemberError;
@@ -139,6 +140,81 @@ class AuthControllerTest {
                         .content(objectMapper.writeValueAsString(new LoginRequest(EMAIL, RAW_PASSWORD))))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.result").value("SUCCESS"));
+    }
+
+    @Test
+    @DisplayName("유효한 Refresh Token으로 재발급을 요청하면 200 OK와 새 토큰을 반환하고 Redis의 Refresh Token을 교체한다.")
+    void reissue_validRefreshToken_returns200WithNewTokens() throws Exception {
+        // given
+        Long memberId = insertMember(EMAIL, RAW_PASSWORD);
+        String refreshToken = login(EMAIL, RAW_PASSWORD).get("refreshToken").asString();
+
+        // when
+        MvcResult result = mockMvc.perform(post("/api/v1/auth/reissue")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(new TokenReissueRequest(refreshToken))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.result").value("SUCCESS"))
+                .andExpect(jsonPath("$.data.accessToken").isNotEmpty())
+                .andExpect(jsonPath("$.data.refreshToken").isNotEmpty())
+                .andExpect(jsonPath("$.error").doesNotExist())
+                .andReturn();
+
+        // then
+        JsonNode data = objectMapper.readTree(result.getResponse().getContentAsString()).get("data");
+        String newAccessToken = data.get("accessToken").asString();
+        String newRefreshToken = data.get("refreshToken").asString();
+        assertThat(newRefreshToken).isNotEqualTo(refreshToken);
+        assertThat(jwtTokenProvider.extractMemberId(jwtTokenProvider.decodeAccessToken(newAccessToken)))
+                .isEqualTo(memberId);
+        assertThat(redisTemplate.opsForValue().get("refresh-token:" + memberId)).isEqualTo(newRefreshToken);
+    }
+
+    @Test
+    @DisplayName("이미 사용된 Refresh Token으로 재발급을 요청하면 401 상태와 UNAUTHORIZED 에러를 반환한다.")
+    void reissue_alreadyUsedRefreshToken_returns401Unauthorized() throws Exception {
+        // given
+        insertMember(EMAIL, RAW_PASSWORD);
+        String refreshToken = login(EMAIL, RAW_PASSWORD).get("refreshToken").asString();
+        mockMvc.perform(post("/api/v1/auth/reissue")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(new TokenReissueRequest(refreshToken))))
+                .andExpect(status().isOk());
+
+        // when & then
+        mockMvc.perform(post("/api/v1/auth/reissue")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(new TokenReissueRequest(refreshToken))))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.result").value("ERROR"))
+                .andExpect(jsonPath("$.error.code").value(CommonError.UNAUTHORIZED.getCode()));
+    }
+
+    @Test
+    @DisplayName("만료된 Access Token 헤더가 함께 전송되어도 재발급 요청은 차단되지 않는다.")
+    void reissue_withInvalidBearerToken_allowsRequest() throws Exception {
+        // given
+        insertMember(EMAIL, RAW_PASSWORD);
+        String refreshToken = login(EMAIL, RAW_PASSWORD).get("refreshToken").asString();
+
+        // when & then
+        mockMvc.perform(post("/api/v1/auth/reissue")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer invalid-or-expired-token")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(new TokenReissueRequest(refreshToken))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.result").value("SUCCESS"));
+    }
+
+    @Test
+    @DisplayName("요청 본문 없이 재발급을 요청하면 400 상태와 INVALID_REQUEST 에러를 반환한다.")
+    void reissue_missingBody_returns400InvalidRequest() throws Exception {
+        // given & when & then
+        mockMvc.perform(post("/api/v1/auth/reissue")
+                        .contentType(MediaType.APPLICATION_JSON))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.result").value("ERROR"))
+                .andExpect(jsonPath("$.error.code").value(CommonError.INVALID_REQUEST.getCode()));
     }
 
     @Test
