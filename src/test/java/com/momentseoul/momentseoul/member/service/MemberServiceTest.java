@@ -7,7 +7,10 @@ import com.momentseoul.momentseoul.global.error.CoreException;
 import com.momentseoul.momentseoul.member.domain.Gender;
 import com.momentseoul.momentseoul.member.exception.MemberError;
 import com.momentseoul.momentseoul.support.ServiceTest;
+import com.momentseoul.momentseoul.zone.domain.Zone;
 import com.momentseoul.momentseoul.zone.exception.ZoneError;
+import com.momentseoul.momentseoul.zone.resolver.CurrentLocation;
+import com.momentseoul.momentseoul.zone.service.ZoneService;
 import java.sql.Date;
 import java.sql.PreparedStatement;
 import java.sql.Statement;
@@ -35,6 +38,7 @@ class MemberServiceTest {
     private static final double OUTSIDE_SEOUL_LNG = 129.0756;
 
     private final MemberService memberService;
+    private final ZoneService zoneService;
     private final PasswordEncoder passwordEncoder;
     private final JdbcTemplate jdbcTemplate;
 
@@ -169,7 +173,8 @@ class MemberServiceTest {
     @DisplayName("현재 위치 Zone과 일치하는 등록 동네로 회원가입하면 비밀번호가 해싱되고 기본 프로필 이미지로 DB에 저장된다.")
     void signUp_withMatchingZone_savesMemberWithEncodedPasswordAndDefaultProfileImage() {
         // given
-        Long gangnamZoneId = insertGangnamZone();
+        CurrentLocation gangnamLocation = insertGangnamLocation();
+        Long gangnamZoneId = gangnamLocation.zone().getZoneId();
         LocalDate birthDate = LocalDate.of(1998, 5, 10);
 
         // when
@@ -180,8 +185,7 @@ class MemberServiceTest {
                 birthDate,
                 Gender.MALE,
                 gangnamZoneId,
-                GANGNAM_LAT,
-                GANGNAM_LNG
+                gangnamLocation
         );
 
         // then
@@ -220,8 +224,7 @@ class MemberServiceTest {
                 birthDate,
                 Gender.FEMALE,
                 null,
-                null,
-                null
+                CurrentLocation.empty()
         );
 
         // then
@@ -239,7 +242,7 @@ class MemberServiceTest {
     @DisplayName("서울 내부 좌표여도 서울 비거주(zoneId가 null)를 선택하면 zone_id가 NULL로 저장된다.")
     void signUp_nonSeoulResidentWithSeoulCoordinates_savesNullZoneId() {
         // given
-        insertGangnamZone();
+        CurrentLocation gangnamLocation = insertGangnamLocation();
 
         // when
         Long memberId = memberService.signUp(
@@ -249,8 +252,7 @@ class MemberServiceTest {
                 LocalDate.of(1995, 3, 15),
                 Gender.MALE,
                 null,
-                GANGNAM_LAT,
-                GANGNAM_LNG
+                gangnamLocation
         );
 
         // then
@@ -280,8 +282,7 @@ class MemberServiceTest {
                 LocalDate.of(1999, 8, 20),
                 Gender.FEMALE,
                 null,
-                null,
-                null
+                CurrentLocation.empty()
         );
 
         // then
@@ -299,7 +300,7 @@ class MemberServiceTest {
     void signUp_invalidEmail_throwsInvalidEmail() {
         // given & when & then
         assertThatThrownBy(() -> memberService.signUp(
-                "invalid-email", "모먼트서울", "password1234", LocalDate.of(1998, 5, 10), Gender.MALE, null, null, null
+                "invalid-email", "모먼트서울", "password1234", LocalDate.of(1998, 5, 10), Gender.MALE, null, CurrentLocation.empty()
         ))
                 .isInstanceOf(CoreException.class)
                 .extracting(e -> ((CoreException) e).getErrorCode())
@@ -311,7 +312,7 @@ class MemberServiceTest {
     void signUp_invalidNickname_throwsInvalidNickname() {
         // given & when & then
         assertThatThrownBy(() -> memberService.signUp(
-                "user@example.com", "공백 닉네임", "password1234", LocalDate.of(1998, 5, 10), Gender.MALE, null, null, null
+                "user@example.com", "공백 닉네임", "password1234", LocalDate.of(1998, 5, 10), Gender.MALE, null, CurrentLocation.empty()
         ))
                 .isInstanceOf(CoreException.class)
                 .extracting(e -> ((CoreException) e).getErrorCode())
@@ -323,7 +324,7 @@ class MemberServiceTest {
     void signUp_shortPassword_throwsInvalidPassword() {
         // given & when & then
         assertThatThrownBy(() -> memberService.signUp(
-                "user@example.com", "모먼트서울", "1234567", LocalDate.of(1998, 5, 10), Gender.MALE, null, null, null
+                "user@example.com", "모먼트서울", "1234567", LocalDate.of(1998, 5, 10), Gender.MALE, null, CurrentLocation.empty()
         ))
                 .isInstanceOf(CoreException.class)
                 .extracting(e -> ((CoreException) e).getErrorCode())
@@ -335,7 +336,7 @@ class MemberServiceTest {
     void signUp_nullBirthDate_throwsInvalidMemberInfo() {
         // given & when & then
         assertThatThrownBy(() -> memberService.signUp(
-                "user@example.com", "모먼트서울", "password1234", null, Gender.MALE, null, null, null
+                "user@example.com", "모먼트서울", "password1234", null, Gender.MALE, null, CurrentLocation.empty()
         ))
                 .isInstanceOf(CoreException.class)
                 .extracting(e -> ((CoreException) e).getErrorCode())
@@ -347,7 +348,7 @@ class MemberServiceTest {
     void signUp_nullGender_throwsInvalidMemberInfo() {
         // given & when & then
         assertThatThrownBy(() -> memberService.signUp(
-                "user@example.com", "모먼트서울", "password1234", LocalDate.of(1998, 5, 10), null, null, null, null
+                "user@example.com", "모먼트서울", "password1234", LocalDate.of(1998, 5, 10), null, null, CurrentLocation.empty()
         ))
                 .isInstanceOf(CoreException.class)
                 .extracting(e -> ((CoreException) e).getErrorCode())
@@ -362,7 +363,7 @@ class MemberServiceTest {
 
         // when & then
         assertThatThrownBy(() -> memberService.signUp(
-                "taken@example.com", "새유저", "password1234", LocalDate.of(1998, 5, 10), Gender.MALE, null, null, null
+                "taken@example.com", "새유저", "password1234", LocalDate.of(1998, 5, 10), Gender.MALE, null, CurrentLocation.empty()
         ))
                 .isInstanceOf(CoreException.class)
                 .extracting(e -> ((CoreException) e).getErrorCode())
@@ -377,7 +378,7 @@ class MemberServiceTest {
 
         // when & then
         assertThatThrownBy(() -> memberService.signUp(
-                "new@example.com", "중복닉네임", "password1234", LocalDate.of(1998, 5, 10), Gender.MALE, null, null, null
+                "new@example.com", "중복닉네임", "password1234", LocalDate.of(1998, 5, 10), Gender.MALE, null, CurrentLocation.empty()
         ))
                 .isInstanceOf(CoreException.class)
                 .extracting(e -> ((CoreException) e).getErrorCode())
@@ -393,7 +394,7 @@ class MemberServiceTest {
         // when & then
         assertThatThrownBy(() -> memberService.signUp(
                 "user@example.com", "모먼트서울", "password1234", LocalDate.of(1998, 5, 10), Gender.MALE,
-                gangnamZoneId, null, null
+                gangnamZoneId, CurrentLocation.empty()
         ))
                 .isInstanceOf(CoreException.class)
                 .extracting(e -> ((CoreException) e).getErrorCode())
@@ -401,31 +402,16 @@ class MemberServiceTest {
     }
 
     @Test
-    @DisplayName("등록 동네를 선택했지만 좌표 범위가 유효하지 않으면 INVALID_COORDINATE 예외가 발생한다.")
-    void signUp_withZoneIdAndInvalidCoordinate_throwsInvalidCoordinate() {
-        // given
-        Long gangnamZoneId = insertGangnamZone();
-
-        // when & then
-        assertThatThrownBy(() -> memberService.signUp(
-                "user@example.com", "모먼트서울", "password1234", LocalDate.of(1998, 5, 10), Gender.MALE,
-                gangnamZoneId, 95.0, GANGNAM_LNG
-        ))
-                .isInstanceOf(CoreException.class)
-                .extracting(e -> ((CoreException) e).getErrorCode())
-                .isEqualTo(ZoneError.INVALID_COORDINATE);
-    }
-
-    @Test
     @DisplayName("등록 동네를 선택했지만 현재 좌표가 서울 서비스 지역 밖이면 OUT_OF_SERVICE_AREA 예외가 발생한다.")
     void signUp_withZoneIdAndOutOfServiceArea_throwsOutOfServiceArea() {
         // given
         Long gangnamZoneId = insertGangnamZone();
+        CurrentLocation outsideSeoul = new CurrentLocation(OUTSIDE_SEOUL_LAT, OUTSIDE_SEOUL_LNG, null);
 
         // when & then
         assertThatThrownBy(() -> memberService.signUp(
                 "user@example.com", "모먼트서울", "password1234", LocalDate.of(1998, 5, 10), Gender.MALE,
-                gangnamZoneId, OUTSIDE_SEOUL_LAT, OUTSIDE_SEOUL_LNG
+                gangnamZoneId, outsideSeoul
         ))
                 .isInstanceOf(CoreException.class)
                 .extracting(e -> ((CoreException) e).getErrorCode())
@@ -436,17 +422,23 @@ class MemberServiceTest {
     @DisplayName("선택한 등록 동네가 현재 좌표로 판정된 Zone과 다르면 INVALID_MEMBER_INFO 예외가 발생한다.")
     void signUp_withZoneIdMismatchCurrentZone_throwsInvalidMemberInfo() {
         // given
-        insertGangnamZone();
+        CurrentLocation gangnamLocation = insertGangnamLocation();
         Long mapoZoneId = insertMapoZone();
 
         // when & then
         assertThatThrownBy(() -> memberService.signUp(
                 "user@example.com", "모먼트서울", "password1234", LocalDate.of(1998, 5, 10), Gender.MALE,
-                mapoZoneId, GANGNAM_LAT, GANGNAM_LNG
+                mapoZoneId, gangnamLocation
         ))
                 .isInstanceOf(CoreException.class)
                 .extracting(e -> ((CoreException) e).getErrorCode())
                 .isEqualTo(MemberError.INVALID_MEMBER_INFO);
+    }
+
+    private CurrentLocation insertGangnamLocation() {
+        insertGangnamZone();
+        Zone gangnamZone = zoneService.verifyZone(GANGNAM_LAT, GANGNAM_LNG);
+        return new CurrentLocation(GANGNAM_LAT, GANGNAM_LNG, gangnamZone);
     }
 
     private Long insertGangnamZone() {

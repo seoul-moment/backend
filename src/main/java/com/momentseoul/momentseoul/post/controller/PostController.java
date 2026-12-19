@@ -8,12 +8,12 @@ import com.momentseoul.momentseoul.post.controller.dto.response.PostAvailability
 import com.momentseoul.momentseoul.post.controller.dto.response.PostCreateResponse;
 import com.momentseoul.momentseoul.post.service.PostService;
 import com.momentseoul.momentseoul.zone.domain.Zone;
+import com.momentseoul.momentseoul.zone.resolver.CurrentLocation;
 import com.momentseoul.momentseoul.zone.resolver.CurrentZone;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
-import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -37,13 +37,17 @@ public class PostController implements PostControllerDoc {
     @PostMapping
     public ApiResponse<PostCreateResponse> createPost(
             @LoginMemberId Long memberId,
-            @CurrentZone Zone zone,
-            @RequestHeader("X-Latitude") Double latitude,
-            @RequestHeader("X-Longitude") Double longitude,
+            @CurrentZone CurrentLocation location,
             @RequestBody PostCreateRequest request
     ) {
         Long postId = postService.createPost(
-                memberId, zone.getZoneId(), latitude, longitude, request.content(), request.imageUrls());
+                memberId,
+                location.zone().getZoneId(),
+                location.latitude(),
+                location.longitude(),
+                request.content(),
+                request.imageUrls()
+        );
         return ApiResponse.success(PostCreateResponse.of(postId));
     }
 }

@@ -10,6 +10,7 @@ import com.momentseoul.momentseoul.post.controller.dto.response.PostCreateRespon
 import com.momentseoul.momentseoul.post.exception.PostError;
 import com.momentseoul.momentseoul.zone.domain.Zone;
 import com.momentseoul.momentseoul.zone.exception.ZoneError;
+import com.momentseoul.momentseoul.zone.resolver.CurrentLocation;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.Parameters;
@@ -62,9 +63,7 @@ public interface PostControllerDoc {
     )
     com.momentseoul.momentseoul.global.response.ApiResponse<PostCreateResponse> createPost(
             @Parameter(hidden = true) Long memberId,
-            @Parameter(hidden = true) Zone zone,
-            @Parameter(hidden = true) Double latitude,
-            @Parameter(hidden = true) Double longitude,
+            @Parameter(hidden = true) CurrentLocation location,
             PostCreateRequest request
     );
 }

@@ -6,8 +6,7 @@ import com.momentseoul.momentseoul.member.domain.Member;
 import com.momentseoul.momentseoul.member.exception.MemberError;
 import com.momentseoul.momentseoul.member.mapper.MemberMapper;
 import com.momentseoul.momentseoul.zone.domain.Zone;
-import com.momentseoul.momentseoul.zone.exception.ZoneError;
-import com.momentseoul.momentseoul.zone.service.ZoneService;
+import com.momentseoul.momentseoul.zone.resolver.CurrentLocation;
 import java.time.LocalDate;
 import lombok.RequiredArgsConstructor;
 import org.springframework.dao.DuplicateKeyException;
@@ -21,7 +20,6 @@ import org.springframework.transaction.annotation.Transactional;
 public class MemberService {
 
     private final MemberMapper memberMapper;
-    private final ZoneService zoneService;
     private final PasswordEncoder passwordEncoder;
 
     public boolean isEmailAvailable(String email) {
@@ -45,8 +43,7 @@ public class MemberService {
             LocalDate birthDate,
             Gender gender,
             Long zoneId,
-            Double latitude,
-            Double longitude
+            CurrentLocation location
     ) {
         Member.validateEmail(email);
         Member.validateNickname(nickname);
@@ -55,7 +52,7 @@ public class MemberService {
         Member.validateGender(gender);
 
         if (zoneId != null) {
-            verifySelectedZone(zoneId, latitude, longitude);
+            verifySelectedZone(zoneId, location);
         }
 
         if (memberMapper.existsByEmail(email)) {
@@ -71,11 +68,8 @@ public class MemberService {
         return member.getMemberId();
     }
 
-    private void verifySelectedZone(Long zoneId, Double latitude, Double longitude) {
-        if (latitude == null || longitude == null) {
-            throw new CoreException(ZoneError.MISSING_LOCATION_HEADER);
-        }
-        Zone currentZone = zoneService.verifyZone(latitude, longitude);
+    private void verifySelectedZone(Long zoneId, CurrentLocation location) {
+        Zone currentZone = (location == null ? CurrentLocation.empty() : location).requireZone();
         if (!currentZone.getZoneId().equals(zoneId)) {
             throw new CoreException(MemberError.INVALID_MEMBER_INFO);
         }

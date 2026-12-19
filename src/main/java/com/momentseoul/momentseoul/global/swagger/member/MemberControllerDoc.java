@@ -7,6 +7,7 @@ import com.momentseoul.momentseoul.member.controller.dto.response.DuplicateCheck
 import com.momentseoul.momentseoul.member.controller.dto.response.MemberSignUpResponse;
 import com.momentseoul.momentseoul.member.exception.MemberError;
 import com.momentseoul.momentseoul.zone.exception.ZoneError;
+import com.momentseoul.momentseoul.zone.resolver.CurrentLocation;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.Parameters;
@@ -50,8 +51,7 @@ public interface MemberControllerDoc {
             common = {CommonError.INVALID_REQUEST}
     )
     com.momentseoul.momentseoul.global.response.ApiResponse<MemberSignUpResponse> signUp(
-            @Parameter(hidden = true) String latitudeHeader,
-            @Parameter(hidden = true) String longitudeHeader,
+            @Parameter(hidden = true) CurrentLocation location,
             MemberSignUpRequest request
     );
 
