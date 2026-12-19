@@ -7,6 +7,7 @@ import com.momentseoul.momentseoul.member.exception.MemberError;
 import com.momentseoul.momentseoul.post.controller.dto.request.PostCreateRequest;
 import com.momentseoul.momentseoul.post.controller.dto.response.PostAvailabilityResponse;
 import com.momentseoul.momentseoul.post.controller.dto.response.PostCreateResponse;
+import com.momentseoul.momentseoul.post.controller.dto.response.PostDetailResponse;
 import com.momentseoul.momentseoul.post.exception.PostError;
 import com.momentseoul.momentseoul.zone.domain.Zone;
 import com.momentseoul.momentseoul.zone.exception.ZoneError;
@@ -65,5 +66,29 @@ public interface PostControllerDoc {
             @Parameter(hidden = true) Long memberId,
             @Parameter(hidden = true) CurrentLocation location,
             PostCreateRequest request
+    );
+
+    @Operation(
+            summary = "게시글 상세 조회",
+            description = "현재 위치 Zone에 속한 게시글의 상세 정보를 조회합니다. "
+                    + "현재 위치 Zone과 게시글의 Zone이 다르면 조회할 수 없으며 작성 위치 좌표는 반환하지 않습니다."
+    )
+    @Parameters({
+            @Parameter(in = ParameterIn.HEADER, name = "X-Latitude", required = true,
+                    description = "현재 위치 위도", example = "37.4979", schema = @Schema(type = "number")),
+            @Parameter(in = ParameterIn.HEADER, name = "X-Longitude", required = true,
+                    description = "현재 위치 경도", example = "127.0276", schema = @Schema(type = "number"))
+    })
+    @ApiResponse(responseCode = "200", description = "게시글 상세 조회 성공")
+    @ApiErrorCodes(
+            post = {PostError.NOT_FOUND, PostError.ZONE_MISMATCH},
+            member = {MemberError.NOT_FOUND},
+            zone = {ZoneError.MISSING_LOCATION_HEADER, ZoneError.INVALID_COORDINATE, ZoneError.OUT_OF_SERVICE_AREA},
+            common = {CommonError.UNAUTHORIZED}
+    )
+    com.momentseoul.momentseoul.global.response.ApiResponse<PostDetailResponse> getPost(
+            @Parameter(hidden = true) Long memberId,
+            @Parameter(hidden = true) Zone zone,
+            @Parameter(description = "게시글 ID", example = "1") Long postId
     );
 }
