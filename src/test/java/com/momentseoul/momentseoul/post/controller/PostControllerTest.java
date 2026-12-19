@@ -329,7 +329,9 @@ class PostControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.result").value("SUCCESS"))
                 .andExpect(jsonPath("$.data.postId").value(postId))
+                .andExpect(jsonPath("$.data.zoneName").value("강남구"))
                 .andExpect(jsonPath("$.data.authorNickname").value("member1"))
+                .andExpect(jsonPath("$.data.authorProfileImageUrl").value("/images/default-profile.png"))
                 .andExpect(jsonPath("$.data.residentType").value("RESIDENT"))
                 .andExpect(jsonPath("$.data.content").value("게시글 본문"))
                 .andExpect(jsonPath("$.data.imageUrls.length()").value(1))
@@ -361,6 +363,28 @@ class PostControllerTest {
         String responseCreatedAt = readJson(result).path("data").path("createdAt").asString();
         assertThat(responseCreatedAt).endsWith("+09:00");
         assertThat(OffsetDateTime.parse(responseCreatedAt)).isEqualTo(toKst(createdAt));
+    }
+
+    @Test
+    @DisplayName("작성자가 탈퇴했으면 200 OK와 함께 '탈퇴한 회원' 닉네임과 기본 프로필 이미지를 반환한다.")
+    void getPost_inactiveAuthor_returnsWithdrawnNicknameAndDefaultProfileImage() throws Exception {
+        // given
+        Long authorId = insertMember("writer", gangnamZoneId);
+        jdbcTemplate.update(
+                "UPDATE member SET status = 'INACTIVE', profile_image_url = ? WHERE member_id = ?",
+                validImageUrl("png"), authorId
+        );
+        Long postId = insertPost(authorId, gangnamZoneId, LocalDateTime.now().minusHours(1));
+
+        // when & then
+        mockMvc.perform(get("/api/v1/posts/{postId}", postId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
+                        .header("X-Latitude", GANGNAM_LAT)
+                        .header("X-Longitude", GANGNAM_LNG))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.authorNickname").value("탈퇴한 회원"))
+                .andExpect(jsonPath("$.data.authorProfileImageUrl").value("/images/default-profile.png"))
+                .andExpect(jsonPath("$.data.mine").value(false));
     }
 
     @Test

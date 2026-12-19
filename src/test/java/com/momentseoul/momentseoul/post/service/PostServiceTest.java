@@ -270,7 +270,7 @@ class PostServiceTest {
         insertImage(postId, "https://storage.test/bucket/a.jpg", 0);
 
         // when
-        PostDetailResponse response = postService.getPost(memberId, zoneId, postId);
+        PostDetailResponse response = postService.getPost(memberId, zoneId, "강남구", postId);
 
         // then
         assertThat(response.postId()).isEqualTo(postId);
@@ -292,7 +292,7 @@ class PostServiceTest {
         Long postId = insertPost(withdrawnAuthorId, zoneId, "ACTIVE", NOW.minusHours(1));
 
         // when
-        PostDetailResponse response = postService.getPost(memberId, zoneId, postId);
+        PostDetailResponse response = postService.getPost(memberId, zoneId, "강남구", postId);
 
         // then
         assertThat(response.authorNickname()).isEqualTo("탈퇴한 회원");
@@ -306,10 +306,53 @@ class PostServiceTest {
         Long postId = insertPost(authorId, zoneId, "ACTIVE", NOW.minusHours(1));
 
         // when
-        PostDetailResponse response = postService.getPost(memberId, zoneId, postId);
+        PostDetailResponse response = postService.getPost(memberId, zoneId, "강남구", postId);
 
         // then
         assertThat(response.authorNickname()).isEqualTo("writer");
+    }
+
+    @Test
+    @DisplayName("게시글을 조회하면 현재 Zone 이름을 함께 반환한다.")
+    void getPost_returnsZoneName() {
+        // given
+        Long postId = insertPost(memberId, zoneId, "ACTIVE", NOW.minusHours(1));
+
+        // when
+        PostDetailResponse response = postService.getPost(memberId, zoneId, "강남구", postId);
+
+        // then
+        assertThat(response.zoneName()).isEqualTo("강남구");
+    }
+
+    @Test
+    @DisplayName("활성 작성자의 프로필 이미지를 변경했으면 변경된 프로필 이미지 URL을 반환한다.")
+    void getPost_activeAuthor_returnsStoredProfileImage() {
+        // given
+        Long authorId = insertMember("writer", zoneId, "ACTIVE");
+        updateProfileImage(authorId, "https://storage.test/bucket/profile.png");
+        Long postId = insertPost(authorId, zoneId, "ACTIVE", NOW.minusHours(1));
+
+        // when
+        PostDetailResponse response = postService.getPost(memberId, zoneId, "강남구", postId);
+
+        // then
+        assertThat(response.authorProfileImageUrl()).isEqualTo("https://storage.test/bucket/profile.png");
+    }
+
+    @Test
+    @DisplayName("작성자가 탈퇴했으면 저장된 프로필 이미지 대신 기본 프로필 이미지를 반환한다.")
+    void getPost_inactiveAuthor_returnsDefaultProfileImage() {
+        // given
+        Long withdrawnAuthorId = insertMember("member2", zoneId, "INACTIVE");
+        updateProfileImage(withdrawnAuthorId, "https://storage.test/bucket/profile.png");
+        Long postId = insertPost(withdrawnAuthorId, zoneId, "ACTIVE", NOW.minusHours(1));
+
+        // when
+        PostDetailResponse response = postService.getPost(memberId, zoneId, "강남구", postId);
+
+        // then
+        assertThat(response.authorProfileImageUrl()).isEqualTo("/images/default-profile.png");
     }
 
     @Test
@@ -320,7 +363,7 @@ class PostServiceTest {
         jdbcTemplate.update("UPDATE member SET zone_id = ? WHERE member_id = ?", otherZoneId, memberId);
 
         // when
-        PostDetailResponse response = postService.getPost(memberId, zoneId, postId);
+        PostDetailResponse response = postService.getPost(memberId, zoneId, "강남구", postId);
 
         // then
         assertThat(response.residentType()).isEqualTo(ResidentType.RESIDENT);
@@ -336,7 +379,7 @@ class PostServiceTest {
         insertLike(postId, otherMemberId);
 
         // when
-        PostDetailResponse response = postService.getPost(memberId, zoneId, postId);
+        PostDetailResponse response = postService.getPost(memberId, zoneId, "강남구", postId);
 
         // then
         assertThat(response.likeCount()).isEqualTo(2);
@@ -352,7 +395,7 @@ class PostServiceTest {
         insertLike(postId, otherMemberId);
 
         // when
-        PostDetailResponse response = postService.getPost(memberId, zoneId, postId);
+        PostDetailResponse response = postService.getPost(memberId, zoneId, "강남구", postId);
 
         // then
         assertThat(response.likeCount()).isEqualTo(1);
@@ -366,7 +409,7 @@ class PostServiceTest {
         Long postId = insertPost(memberId, zoneId, "ACTIVE", NOW.minusHours(1));
 
         // when
-        PostDetailResponse response = postService.getPost(memberId, zoneId, postId);
+        PostDetailResponse response = postService.getPost(memberId, zoneId, "강남구", postId);
 
         // then
         assertThat(response.mine()).isTrue();
@@ -380,7 +423,7 @@ class PostServiceTest {
         Long postId = insertPost(authorId, zoneId, "ACTIVE", NOW.minusHours(1));
 
         // when
-        PostDetailResponse response = postService.getPost(memberId, zoneId, postId);
+        PostDetailResponse response = postService.getPost(memberId, zoneId, "강남구", postId);
 
         // then
         assertThat(response.mine()).isFalse();
@@ -393,7 +436,7 @@ class PostServiceTest {
         Long postId = insertPost(memberId, zoneId, "ACTIVE", NOW.minusHours(1));
 
         // when
-        PostDetailResponse response = postService.getPost(memberId, zoneId, postId);
+        PostDetailResponse response = postService.getPost(memberId, zoneId, "강남구", postId);
 
         // then
         assertThat(response.edited()).isFalse();
@@ -406,7 +449,7 @@ class PostServiceTest {
         Long postId = insertPostWithUpdatedAt(memberId, zoneId, NOW.minusHours(2), NOW.minusHours(1));
 
         // when
-        PostDetailResponse response = postService.getPost(memberId, zoneId, postId);
+        PostDetailResponse response = postService.getPost(memberId, zoneId, "강남구", postId);
 
         // then
         assertThat(response.edited()).isTrue();
@@ -421,7 +464,7 @@ class PostServiceTest {
         Long postId = insertPost(memberId, otherZoneId, "ACTIVE", NOW.minusHours(1));
 
         // when & then
-        assertThatThrownBy(() -> postService.getPost(memberId, zoneId, postId))
+        assertThatThrownBy(() -> postService.getPost(memberId, zoneId, "강남구", postId))
                 .isInstanceOf(CoreException.class)
                 .extracting(e -> ((CoreException) e).getErrorCode())
                 .isEqualTo(PostError.ZONE_MISMATCH);
@@ -434,7 +477,7 @@ class PostServiceTest {
         Long postId = insertPost(memberId, zoneId, "DELETED", NOW.minusHours(1));
 
         // when & then
-        assertThatThrownBy(() -> postService.getPost(memberId, zoneId, postId))
+        assertThatThrownBy(() -> postService.getPost(memberId, zoneId, "강남구", postId))
                 .isInstanceOf(CoreException.class)
                 .extracting(e -> ((CoreException) e).getErrorCode())
                 .isEqualTo(PostError.NOT_FOUND);
@@ -447,7 +490,7 @@ class PostServiceTest {
         Long postId = insertPost(memberId, otherZoneId, "DELETED", NOW.minusHours(1));
 
         // when & then
-        assertThatThrownBy(() -> postService.getPost(memberId, zoneId, postId))
+        assertThatThrownBy(() -> postService.getPost(memberId, zoneId, "강남구", postId))
                 .isInstanceOf(CoreException.class)
                 .extracting(e -> ((CoreException) e).getErrorCode())
                 .isEqualTo(PostError.NOT_FOUND);
@@ -457,7 +500,7 @@ class PostServiceTest {
     @DisplayName("존재하지 않는 게시글을 조회하면 NOT_FOUND 예외가 발생한다.")
     void getPost_nonExistingPost_throwsNotFound() {
         // when & then
-        assertThatThrownBy(() -> postService.getPost(memberId, zoneId, 999L))
+        assertThatThrownBy(() -> postService.getPost(memberId, zoneId, "강남구", 999L))
                 .isInstanceOf(CoreException.class)
                 .extracting(e -> ((CoreException) e).getErrorCode())
                 .isEqualTo(PostError.NOT_FOUND);
@@ -492,6 +535,13 @@ class PostServiceTest {
                 """,
                 nickname + "@momentseoul.com", nickname, "encoded-password", "/images/default-profile.png",
                 "2000-01-01", "MALE", zoneId, status, NOW, NOW
+        );
+    }
+
+    private void updateProfileImage(Long targetMemberId, String profileImageUrl) {
+        jdbcTemplate.update(
+                "UPDATE member SET profile_image_url = ? WHERE member_id = ?",
+                profileImageUrl, targetMemberId
         );
     }
 
