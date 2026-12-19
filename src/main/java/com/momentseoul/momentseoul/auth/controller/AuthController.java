@@ -1,7 +1,9 @@
 package com.momentseoul.momentseoul.auth.controller;
 
 import com.momentseoul.momentseoul.auth.controller.dto.request.LoginRequest;
+import com.momentseoul.momentseoul.auth.controller.dto.request.TokenReissueRequest;
 import com.momentseoul.momentseoul.auth.controller.dto.response.LoginResponse;
+import com.momentseoul.momentseoul.auth.controller.dto.response.TokenReissueResponse;
 import com.momentseoul.momentseoul.auth.service.AuthService;
 import com.momentseoul.momentseoul.auth.util.JwtTokenProvider;
 import com.momentseoul.momentseoul.global.response.ApiResponse;
@@ -27,6 +29,12 @@ public class AuthController implements AuthControllerDoc {
     @PostMapping("/login")
     public ApiResponse<LoginResponse> login(@RequestBody LoginRequest request) {
         return ApiResponse.success(authService.login(request.email(), request.password()));
+    }
+
+    @Override
+    @PostMapping("/reissue")
+    public ApiResponse<TokenReissueResponse> reissue(@RequestBody TokenReissueRequest request) {
+        return ApiResponse.success(authService.reissue(request.refreshToken()));
     }
 
     @Override
