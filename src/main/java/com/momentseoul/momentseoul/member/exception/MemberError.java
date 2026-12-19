@@ -18,7 +18,8 @@ public enum MemberError implements ErrorCode {
     PASSWORD_MISMATCH("비밀번호가 일치하지 않습니다.", HttpStatus.BAD_REQUEST, "M_007"),
     NOT_FOUND("회원을 찾을 수 없습니다.", HttpStatus.NOT_FOUND, "M_008"),
     INACTIVE_MEMBER("이미 탈퇴한 회원입니다.", HttpStatus.BAD_REQUEST, "M_009"),
-    INVALID_MEMBER_INFO("필수 회원 정보가 올바르지 않습니다.", HttpStatus.BAD_REQUEST, "M_010");
+    INVALID_MEMBER_INFO("필수 회원 정보가 올바르지 않습니다.", HttpStatus.BAD_REQUEST, "M_010"),
+    INVALID_CREDENTIALS("이메일 또는 비밀번호가 올바르지 않습니다.", HttpStatus.BAD_REQUEST, "M_011");
 
     private final String message;
     private final HttpStatus status;

@@ -30,6 +30,9 @@ com.momentseoul.momentseoul
   - 실패: `ApiResponse.error(errorCode)`, `ApiResponse.error(errorCode, errorData)` (`result: "ERROR"`)
 - 비즈니스 예외는 `CoreException`을 던지며, 도메인별 에러 코드는 `ErrorCode` 인터페이스를 구현하는 `{Domain}Error` Enum으로 정의한다.
 - 도메인 상태/용어와 에러 코드 네이밍을 일관성 있게 맞춘다 (예: `MemberStatus.INACTIVE` ↔ `MemberError.INACTIVE_MEMBER`).
+- **`401 Unauthorized`는 토큰 인증 실패(Access Token 누락·만료·위조·블랙리스트, Refresh Token 만료·불일치)에만 사용한다.**
+  - 프론트엔드는 일반 API의 401을 받으면 토큰 재발급(`POST /api/v1/auth/reissue`)을 시도하고, 재발급 API의 401을 받으면 로그인 화면으로 이동한다.
+  - 로그인 실패(`MemberError.INVALID_CREDENTIALS`)를 포함한 요청 내용 오류는 401이 아닌 `400 Bad Request`로 응답해 재발급 흐름과 섞이지 않게 한다.
 
 ---
 
