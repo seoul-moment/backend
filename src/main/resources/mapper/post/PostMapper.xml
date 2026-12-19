@@ -27,4 +27,19 @@
         LIMIT 1
     </select>
 
+    <select id="findById" resultType="com.momentseoul.momentseoul.post.domain.Post">
+        SELECT post_id, member_id, resident_type, zone_id, content,
+        latitude, longitude, status, created_at, updated_at
+        FROM post
+        WHERE status = 'ACTIVE'
+        AND post_id = #{postId}
+    </select>
+
+    <select id="findImageUrlsByPostId" resultType="java.lang.String">
+        SELECT image_url
+        FROM post_image
+        WHERE post_id = #{postId}
+        ORDER BY display_order
+    </select>
+
 </mapper>
