@@ -74,4 +74,54 @@ class RefreshTokenRepositoryTest {
         // then
         assertThat(redisTemplate.hasKey("refresh-token:" + memberId)).isFalse();
     }
+
+    @Test
+    @DisplayName("저장된 Refresh Token과 일치하면 새 토큰으로 교체하고 true를 반환한다.")
+    void rotate_matchingToken_replacesTokenAndReturnsTrue() {
+        // given
+        Long memberId = 1L;
+        refreshTokenRepository.save(memberId, "old-refresh-token", Duration.ofDays(14));
+
+        // when
+        boolean rotated = refreshTokenRepository.rotate(
+                memberId, "old-refresh-token", "new-refresh-token", Duration.ofDays(14));
+
+        // then
+        String redisKey = "refresh-token:" + memberId;
+        assertThat(rotated).isTrue();
+        assertThat(redisTemplate.opsForValue().get(redisKey)).isEqualTo("new-refresh-token");
+        Long ttl = redisTemplate.getExpire(redisKey, TimeUnit.SECONDS);
+        assertThat(ttl).isNotNull().isPositive().isLessThanOrEqualTo(Duration.ofDays(14).toSeconds());
+    }
+
+    @Test
+    @DisplayName("저장된 Refresh Token과 일치하지 않으면 교체하지 않고 false를 반환한다.")
+    void rotate_mismatchedToken_keepsTokenAndReturnsFalse() {
+        // given
+        Long memberId = 1L;
+        refreshTokenRepository.save(memberId, "stored-refresh-token", Duration.ofDays(14));
+
+        // when
+        boolean rotated = refreshTokenRepository.rotate(
+                memberId, "other-refresh-token", "new-refresh-token", Duration.ofDays(14));
+
+        // then
+        assertThat(rotated).isFalse();
+        assertThat(redisTemplate.opsForValue().get("refresh-token:" + memberId)).isEqualTo("stored-refresh-token");
+    }
+
+    @Test
+    @DisplayName("저장된 Refresh Token이 없으면 새 토큰을 저장하지 않고 false를 반환한다.")
+    void rotate_noStoredToken_doesNotSaveAndReturnsFalse() {
+        // given
+        Long memberId = 1L;
+
+        // when
+        boolean rotated = refreshTokenRepository.rotate(
+                memberId, "any-refresh-token", "new-refresh-token", Duration.ofDays(14));
+
+        // then
+        assertThat(rotated).isFalse();
+        assertThat(redisTemplate.hasKey("refresh-token:" + memberId)).isFalse();
+    }
 }
