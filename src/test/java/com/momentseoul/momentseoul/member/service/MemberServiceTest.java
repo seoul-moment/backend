@@ -15,15 +15,19 @@ import com.momentseoul.momentseoul.zone.service.ZoneService;
 import java.sql.Date;
 import java.sql.PreparedStatement;
 import java.sql.Statement;
+import java.time.Duration;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.TimeUnit;
 import lombok.RequiredArgsConstructor;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.NullAndEmptySource;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.jdbc.support.KeyHolder;
@@ -42,6 +46,7 @@ class MemberServiceTest {
     private final ZoneService zoneService;
     private final PasswordEncoder passwordEncoder;
     private final JdbcTemplate jdbcTemplate;
+    private final StringRedisTemplate redisTemplate;
 
     @Test
     @DisplayName("사용 중이지 않은 올바른 형식의 이메일은 isEmailAvailable이 true를 반환한다.")
@@ -685,6 +690,174 @@ class MemberServiceTest {
         assertThat(savedNickname).isEqualTo("withdrawn_" + memberId);
     }
 
+    @Test
+    @DisplayName("올바른 현재 비밀번호와 새 비밀번호로 변경하면 DB에 해싱된 새 비밀번호가 저장된다.")
+    void changePassword_validRequest_updatesEncodedPasswordInDb() {
+        // given
+        Long memberId = insertMemberWithRawPassword("user@example.com", "모먼트서울", "currentPass123");
+        String jti = UUID.randomUUID().toString();
+
+        // when
+        memberService.changePassword(memberId, "currentPass123", "newPassword123", jti, Duration.ofMinutes(10));
+
+        // then
+        String savedPassword = jdbcTemplate.queryForObject(
+                "SELECT password FROM member WHERE member_id = ?",
+                String.class,
+                memberId
+        );
+        assertThat(savedPassword).isNotEqualTo("newPassword123");
+        assertThat(passwordEncoder.matches("newPassword123", savedPassword)).isTrue();
+        assertThat(passwordEncoder.matches("currentPass123", savedPassword)).isFalse();
+    }
+
+    @Test
+    @DisplayName("비밀번호 변경에 성공하면 Redis의 Refresh Token을 삭제하고 Access Token을 남은 만료 시간만큼 블랙리스트에 등록한다.")
+    void changePassword_validRequest_deletesRefreshTokenAndBlacklistsAccessToken() {
+        // given
+        Long memberId = insertMemberWithRawPassword("user@example.com", "모먼트서울", "currentPass123");
+        String refreshKey = "refresh-token:" + memberId;
+        redisTemplate.opsForValue().set(refreshKey, "stored-refresh-token", Duration.ofDays(14));
+        String jti = UUID.randomUUID().toString();
+
+        // when
+        memberService.changePassword(memberId, "currentPass123", "newPassword123", jti, Duration.ofMinutes(15));
+
+        // then
+        assertThat(redisTemplate.hasKey(refreshKey)).isFalse();
+        String blacklistKey = "access-token:blacklist:" + jti;
+        assertThat(redisTemplate.hasKey(blacklistKey)).isTrue();
+        Long ttl = redisTemplate.getExpire(blacklistKey, TimeUnit.SECONDS);
+        assertThat(ttl).isNotNull().isPositive().isLessThanOrEqualTo(900L);
+    }
+
+    @Test
+    @DisplayName("현재 비밀번호가 일치하지 않으면 PASSWORD_MISMATCH 예외가 발생하고 비밀번호와 토큰이 유지된다.")
+    void changePassword_wrongCurrentPassword_throwsPasswordMismatch() {
+        // given
+        Long memberId = insertMemberWithRawPassword("user@example.com", "모먼트서울", "currentPass123");
+        String refreshKey = "refresh-token:" + memberId;
+        redisTemplate.opsForValue().set(refreshKey, "stored-refresh-token", Duration.ofDays(14));
+        String jti = UUID.randomUUID().toString();
+
+        // when & then
+        assertThatThrownBy(() -> memberService.changePassword(
+                memberId, "wrongPassword", "newPassword123", jti, Duration.ofMinutes(10)
+        ))
+                .isInstanceOf(CoreException.class)
+                .extracting(e -> ((CoreException) e).getErrorCode())
+                .isEqualTo(MemberError.PASSWORD_MISMATCH);
+
+        String savedPassword = jdbcTemplate.queryForObject(
+                "SELECT password FROM member WHERE member_id = ?",
+                String.class,
+                memberId
+        );
+        assertThat(passwordEncoder.matches("currentPass123", savedPassword)).isTrue();
+        assertThat(redisTemplate.opsForValue().get(refreshKey)).isEqualTo("stored-refresh-token");
+        assertThat(redisTemplate.hasKey("access-token:blacklist:" + jti)).isFalse();
+    }
+
+    @ParameterizedTest
+    @NullAndEmptySource
+    @DisplayName("현재 비밀번호가 null이거나 비어 있으면 PASSWORD_MISMATCH 예외가 발생한다.")
+    void changePassword_nullOrEmptyCurrentPassword_throwsPasswordMismatch(String currentPassword) {
+        // given
+        Long memberId = insertMemberWithRawPassword("user@example.com", "모먼트서울", "currentPass123");
+
+        // when & then
+        assertThatThrownBy(() -> memberService.changePassword(
+                memberId, currentPassword, "newPassword123", UUID.randomUUID().toString(), Duration.ofMinutes(10)
+        ))
+                .isInstanceOf(CoreException.class)
+                .extracting(e -> ((CoreException) e).getErrorCode())
+                .isEqualTo(MemberError.PASSWORD_MISMATCH);
+    }
+
+    @ParameterizedTest
+    @NullAndEmptySource
+    @ValueSource(strings = {"1234567"})
+    @DisplayName("새 비밀번호가 null이거나 8자 미만이면 INVALID_PASSWORD 예외가 발생하고 비밀번호와 토큰이 유지된다.")
+    void changePassword_invalidNewPassword_throwsInvalidPassword(String newPassword) {
+        // given
+        Long memberId = insertMemberWithRawPassword("user@example.com", "모먼트서울", "currentPass123");
+        String refreshKey = "refresh-token:" + memberId;
+        redisTemplate.opsForValue().set(refreshKey, "stored-refresh-token", Duration.ofDays(14));
+        String jti = UUID.randomUUID().toString();
+
+        // when & then
+        assertThatThrownBy(() -> memberService.changePassword(
+                memberId, "currentPass123", newPassword, jti, Duration.ofMinutes(10)
+        ))
+                .isInstanceOf(CoreException.class)
+                .extracting(e -> ((CoreException) e).getErrorCode())
+                .isEqualTo(MemberError.INVALID_PASSWORD);
+
+        String savedPassword = jdbcTemplate.queryForObject(
+                "SELECT password FROM member WHERE member_id = ?",
+                String.class,
+                memberId
+        );
+        assertThat(passwordEncoder.matches("currentPass123", savedPassword)).isTrue();
+        assertThat(redisTemplate.opsForValue().get(refreshKey)).isEqualTo("stored-refresh-token");
+        assertThat(redisTemplate.hasKey("access-token:blacklist:" + jti)).isFalse();
+    }
+
+    @Test
+    @DisplayName("새 비밀번호가 현재 비밀번호와 같으면 SAME_AS_CURRENT_PASSWORD 예외가 발생하고 비밀번호와 토큰이 유지된다.")
+    void changePassword_sameAsCurrentPassword_throwsSameAsCurrentPassword() {
+        // given
+        Long memberId = insertMemberWithRawPassword("user@example.com", "모먼트서울", "currentPass123");
+        String refreshKey = "refresh-token:" + memberId;
+        redisTemplate.opsForValue().set(refreshKey, "stored-refresh-token", Duration.ofDays(14));
+        String jti = UUID.randomUUID().toString();
+
+        // when & then
+        assertThatThrownBy(() -> memberService.changePassword(
+                memberId, "currentPass123", "currentPass123", jti, Duration.ofMinutes(10)
+        ))
+                .isInstanceOf(CoreException.class)
+                .extracting(e -> ((CoreException) e).getErrorCode())
+                .isEqualTo(MemberError.SAME_AS_CURRENT_PASSWORD);
+
+        assertThat(redisTemplate.opsForValue().get(refreshKey)).isEqualTo("stored-refresh-token");
+        assertThat(redisTemplate.hasKey("access-token:blacklist:" + jti)).isFalse();
+    }
+
+    @Test
+    @DisplayName("탈퇴한 회원이 비밀번호를 변경하려 하면 INACTIVE_MEMBER 예외가 발생한다.")
+    void changePassword_inactiveMember_throwsInactiveMember() {
+        // given
+        Long memberId = insertMemberWithRawPassword("user@example.com", "모먼트서울", "currentPass123");
+        jdbcTemplate.update(
+                "UPDATE member SET status = 'INACTIVE', deleted_at = NOW() WHERE member_id = ?",
+                memberId
+        );
+
+        // when & then
+        assertThatThrownBy(() -> memberService.changePassword(
+                memberId, "currentPass123", "newPassword123", UUID.randomUUID().toString(), Duration.ofMinutes(10)
+        ))
+                .isInstanceOf(CoreException.class)
+                .extracting(e -> ((CoreException) e).getErrorCode())
+                .isEqualTo(MemberError.INACTIVE_MEMBER);
+    }
+
+    @Test
+    @DisplayName("존재하지 않는 회원의 비밀번호를 변경하려 하면 NOT_FOUND 예외가 발생한다.")
+    void changePassword_nonExistingMember_throwsNotFound() {
+        // given
+        Long nonExistingMemberId = 999L;
+
+        // when & then
+        assertThatThrownBy(() -> memberService.changePassword(
+                nonExistingMemberId, "currentPass123", "newPassword123", UUID.randomUUID().toString(), Duration.ofMinutes(10)
+        ))
+                .isInstanceOf(CoreException.class)
+                .extracting(e -> ((CoreException) e).getErrorCode())
+                .isEqualTo(MemberError.NOT_FOUND);
+    }
+
     private CurrentLocation insertGangnamLocation() {
         insertGangnamZone();
         Zone gangnamZone = zoneService.verifyZone(GANGNAM_LAT, GANGNAM_LNG);
@@ -729,9 +902,44 @@ class MemberServiceTest {
         );
     }
 
+    private Long insertMemberWithRawPassword(String email, String nickname, String rawPassword) {
+        return insertMemberWithEncodedPassword(
+                email,
+                nickname,
+                passwordEncoder.encode(rawPassword),
+                "/images/default-profile.png",
+                LocalDate.of(1998, 5, 10),
+                Gender.MALE,
+                null,
+                "ACTIVE"
+        );
+    }
+
     private Long insertMember(
             String email,
             String nickname,
+            String profileImageUrl,
+            LocalDate birthDate,
+            Gender gender,
+            Long zoneId,
+            String status
+    ) {
+        return insertMemberWithEncodedPassword(
+                email,
+                nickname,
+                "$2a$10$encodedPassword",
+                profileImageUrl,
+                birthDate,
+                gender,
+                zoneId,
+                status
+        );
+    }
+
+    private Long insertMemberWithEncodedPassword(
+            String email,
+            String nickname,
+            String encodedPassword,
             String profileImageUrl,
             LocalDate birthDate,
             Gender gender,
@@ -749,7 +957,7 @@ class MemberServiceTest {
             PreparedStatement ps = connection.prepareStatement(sql, Statement.RETURN_GENERATED_KEYS);
             ps.setString(1, email);
             ps.setString(2, nickname);
-            ps.setString(3, "$2a$10$encodedPassword");
+            ps.setString(3, encodedPassword);
             ps.setString(4, profileImageUrl);
             ps.setObject(5, birthDate);
             ps.setString(6, gender.name());
