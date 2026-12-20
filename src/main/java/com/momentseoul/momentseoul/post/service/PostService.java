@@ -1,6 +1,7 @@
 package com.momentseoul.momentseoul.post.service;
 
 import com.momentseoul.momentseoul.comment.mapper.CommentMapper;
+import com.momentseoul.momentseoul.global.error.CommonError;
 import com.momentseoul.momentseoul.global.error.CoreException;
 import com.momentseoul.momentseoul.image.util.ImageUrlValidator;
 import com.momentseoul.momentseoul.member.domain.Member;
@@ -9,6 +10,8 @@ import com.momentseoul.momentseoul.member.exception.MemberError;
 import com.momentseoul.momentseoul.member.mapper.MemberMapper;
 import com.momentseoul.momentseoul.post.controller.dto.response.PostAvailabilityResponse;
 import com.momentseoul.momentseoul.post.controller.dto.response.PostDetailResponse;
+import com.momentseoul.momentseoul.post.controller.dto.response.PostFeedItemResponse;
+import com.momentseoul.momentseoul.post.controller.dto.response.PostFeedResponse;
 import com.momentseoul.momentseoul.post.domain.Post;
 import com.momentseoul.momentseoul.post.domain.PostImage;
 import com.momentseoul.momentseoul.post.exception.PostError;
@@ -89,6 +92,31 @@ public class PostService {
         }
 
         return post.getPostId();
+    }
+
+    // ===================== 피드 목록 조회 =====================
+
+    @Transactional(readOnly = true)
+    public PostFeedResponse getFeed(Long memberId, Long zoneId, Long cursor, int size) {
+        // 1. 조회 개수 검증 → 1~50 범위를 벗어나면 400
+        validateFeedSize(size);
+
+        // 2. 다음 페이지 존재 여부를 알기 위해 size + 1개 조회 (현재 Zone의 ACTIVE 게시글, post_id 내림차순)
+        List<Post> posts = postMapper.findFeed(zoneId, cursor, size + 1);
+
+        // 3. size보다 많이 조회되면 다음 페이지가 있으므로 초과분 1개는 응답에서 제외
+        boolean hasNext = posts.size() > size;
+        List<Post> pagePosts = hasNext ? posts.subList(0, size) : posts;
+
+        // 4. 게시글마다 작성자·이미지·좋아요·댓글 정보를 모아 응답 DTO로 변환
+        List<PostFeedItemResponse> items = pagePosts.stream()
+                .map(post -> toFeedItem(post, memberId))
+                .toList();
+
+        // 5. 다음 커서 = 이번 페이지 마지막 게시글 ID (마지막 페이지면 null)
+        Long nextCursor = hasNext ? pagePosts.getLast().getPostId() : null;
+
+        return PostFeedResponse.of(items, nextCursor, hasNext);
     }
 
     // ===================== 게시글 상세 조회 =====================
@@ -176,5 +204,32 @@ public class PostService {
                 .map(latest -> latest.plusHours(24))
                 .filter(availableAt -> availableAt.isAfter(now))
                 .map(availableAt -> availableAt.atZone(clock.getZone()).toOffsetDateTime());
+    }
+
+    /**
+     * 피드 게시글 1건에 필요한 작성자·이미지·좋아요·댓글 정보를 조회해 응답 DTO로 변환한다.
+     */
+    private PostFeedItemResponse toFeedItem(Post post, Long memberId) {
+        Long postId = post.getPostId();
+
+        // 작성자 (탈퇴 회원도 row는 남아 있으므로 조회됨)
+        Member author = memberMapper.findById(post.getMemberId())
+                .orElseThrow(() -> new CoreException(MemberError.NOT_FOUND));
+
+        // 이미지 URL 목록 (display_order 순 → 첫 번째가 대표 이미지)
+        List<String> imageUrls = postMapper.findImageUrlsByPostId(postId);
+
+        // 좋아요 수 / 요청 회원의 좋아요 여부 / 삭제되지 않은 댓글 수
+        long likeCount = postLikeMapper.countByPostId(postId);
+        boolean liked = postLikeMapper.existsByPostIdAndMemberId(postId, memberId);
+        long commentCount = commentMapper.countByPostId(postId);
+
+        return PostFeedItemResponse.of(post, author, imageUrls, likeCount, liked, commentCount, clock.getZone());
+    }
+
+    private void validateFeedSize(int size) {
+        if (size < 1 || size > 50) {
+            throw new CoreException(CommonError.INVALID_REQUEST);
+        }
     }
 }

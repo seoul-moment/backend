@@ -24,6 +24,12 @@ public interface PostMapper {
 
     List<String> findImageUrlsByPostId(@Param("postId") Long postId);
 
+    List<Post> findFeed(
+            @Param("zoneId") Long zoneId,
+            @Param("cursor") Long cursor,
+            @Param("limit") int limit
+    );
+
     int updateStatus(Post post);
 
     int updateContent(Post post);

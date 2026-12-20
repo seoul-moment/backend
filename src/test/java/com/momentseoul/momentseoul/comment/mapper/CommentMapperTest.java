@@ -26,12 +26,13 @@ class CommentMapperTest {
     private final CommentMapper commentMapper;
     private final JdbcTemplate jdbcTemplate;
 
+    private Long zoneId;
     private Long memberId;
     private Long postId;
 
     @BeforeEach
     void setUp() {
-        Long zoneId = insertZone("강남구");
+        zoneId = insertZone("강남구");
         memberId = insertMember("member1");
         postId = insertPost(memberId, zoneId);
     }
@@ -89,6 +90,48 @@ class CommentMapperTest {
         String status = jdbcTemplate.queryForObject(
                 "SELECT status FROM comment WHERE comment_id = ?", String.class, otherCommentId);
         assertThat(status).isEqualTo("ACTIVE");
+    }
+
+    // ===================== countByPostId =====================
+
+    @Test
+    @DisplayName("게시글의 ACTIVE 댓글과 대댓글 수를 합산하고 삭제된 댓글은 제외한다.")
+    void countByPostId_activeAndDeletedComments_countsOnlyActive() {
+        // given
+        Long parentId = insertComment(postId, null, "ACTIVE");
+        insertComment(postId, parentId, "ACTIVE");
+        insertComment(postId, null, "DELETED");
+
+        // when
+        long count = commentMapper.countByPostId(postId);
+
+        // then
+        assertThat(count).isEqualTo(2);
+    }
+
+    @Test
+    @DisplayName("다른 게시글의 댓글은 댓글 수에 포함되지 않는다.")
+    void countByPostId_otherPostComments_areExcluded() {
+        // given
+        Long otherPostId = insertPost(memberId, zoneId);
+        insertComment(postId, null, "ACTIVE");
+        insertComment(otherPostId, null, "ACTIVE");
+
+        // when
+        long count = commentMapper.countByPostId(postId);
+
+        // then
+        assertThat(count).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("댓글이 없는 게시글이면 0을 반환한다.")
+    void countByPostId_noComment_returnsZero() {
+        // when
+        long count = commentMapper.countByPostId(postId);
+
+        // then
+        assertThat(count).isZero();
     }
 
     // ===================== 테스트 데이터 헬퍼 =====================
