@@ -107,6 +107,16 @@ class MemberTest {
     }
 
     @Test
+    @DisplayName("원본 비밀번호가 null이면 INVALID_PASSWORD 예외가 발생한다.")
+    void validatePassword_null_throwsInvalidPassword() {
+        // given & when & then
+        assertThatThrownBy(() -> Member.validatePassword(null))
+                .isInstanceOf(CoreException.class)
+                .extracting(e -> ((CoreException) e).getErrorCode())
+                .isEqualTo(MemberError.INVALID_PASSWORD);
+    }
+
+    @Test
     @DisplayName("원본 비밀번호가 8자 미만이면 INVALID_PASSWORD 예외가 발생한다.")
     void validatePassword_shorterThan8_throwsInvalidPassword() {
         // given
