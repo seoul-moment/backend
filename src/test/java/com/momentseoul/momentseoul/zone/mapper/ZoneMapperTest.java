@@ -22,6 +22,34 @@ class ZoneMapperTest {
     private final JdbcTemplate jdbcTemplate;
 
     @Test
+    @DisplayName("존재하는 zoneId로 조회하면 해당 Zone을 반환한다.")
+    void findById_existingZone_returnsZone() {
+        // given
+        Long zoneId = insertZone("강남구", 127.00, 37.40, 127.10, 37.55);
+
+        // when
+        Optional<Zone> result = zoneMapper.findById(zoneId);
+
+        // then
+        assertThat(result).isPresent();
+        assertThat(result.get().getZoneId()).isEqualTo(zoneId);
+        assertThat(result.get().getZoneName()).isEqualTo("강남구");
+    }
+
+    @Test
+    @DisplayName("존재하지 않는 zoneId로 조회하면 빈 결과를 반환한다.")
+    void findById_nonExistingZone_returnsEmpty() {
+        // given
+        Long nonExistingZoneId = 999L;
+
+        // when
+        Optional<Zone> result = zoneMapper.findById(nonExistingZoneId);
+
+        // then
+        assertThat(result).isEmpty();
+    }
+
+    @Test
     @DisplayName("좌표가 Zone 경계 내부에 있으면 해당 Zone을 반환한다.")
     void findByCoordinate_pointInsideZone_returnsZone() {
         // given

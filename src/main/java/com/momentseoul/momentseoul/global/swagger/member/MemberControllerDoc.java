@@ -4,6 +4,7 @@ import com.momentseoul.momentseoul.global.error.CommonError;
 import com.momentseoul.momentseoul.global.swagger.ApiErrorCodes;
 import com.momentseoul.momentseoul.member.controller.dto.request.MemberSignUpRequest;
 import com.momentseoul.momentseoul.member.controller.dto.response.DuplicateCheckResponse;
+import com.momentseoul.momentseoul.member.controller.dto.response.MemberProfileResponse;
 import com.momentseoul.momentseoul.member.controller.dto.response.MemberSignUpResponse;
 import com.momentseoul.momentseoul.member.exception.MemberError;
 import com.momentseoul.momentseoul.zone.exception.ZoneError;
@@ -85,5 +86,19 @@ public interface MemberControllerDoc {
             Long memberId,
             @Parameter(description = "확인할 닉네임 (2~10자, 공백 불가)", example = "모먼트서울", required = true)
             String nickname
+    );
+
+    @Operation(
+            summary = "내 정보 조회",
+            description = "로그인한 회원의 기본 정보(이메일, 닉네임, 프로필 이미지, 생년월일, 성별, 등록 동네)를 조회합니다. "
+                    + "서울 비거주 회원은 zone이 null로 반환됩니다."
+    )
+    @ApiResponse(responseCode = "200", description = "내 정보 조회 성공")
+    @ApiErrorCodes(
+            member = {MemberError.NOT_FOUND, MemberError.INACTIVE_MEMBER},
+            common = {CommonError.UNAUTHORIZED}
+    )
+    com.momentseoul.momentseoul.global.response.ApiResponse<MemberProfileResponse> getMyProfile(
+            @Parameter(hidden = true) Long memberId
     );
 }

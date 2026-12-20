@@ -2,6 +2,12 @@
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.momentseoul.momentseoul.zone.mapper.ZoneMapper">
 
+    <select id="findById" resultType="com.momentseoul.momentseoul.zone.domain.Zone">
+        SELECT zone_id, zone_name
+        FROM zone
+        WHERE zone_id = #{zoneId}
+    </select>
+
     <select id="findByCoordinate" resultType="com.momentseoul.momentseoul.zone.domain.Zone">
         SELECT zone_id, zone_name
         FROM zone

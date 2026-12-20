@@ -1,6 +1,7 @@
 package com.momentseoul.momentseoul.member.controller;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.nullValue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -590,6 +591,133 @@ class MemberControllerTest {
                 .andExpect(jsonPath("$.paths['/api/v1/members'].post.responses['403'].content['application/json'].examples['Z_003'].value.error.code").value(ZoneError.OUT_OF_SERVICE_AREA.getCode()));
     }
 
+    @Test
+    @DisplayName("등록 동네가 있는 로그인 회원이 내 정보를 조회하면 200 OK와 기본 정보 및 등록 동네를 반환한다.")
+    void getMyProfile_memberWithZone_returns200WithZone() throws Exception {
+        // given
+        loadZoneData();
+        Long gangnamZoneId = findZoneId("강남구");
+        Long memberId = insertMember(
+                "resident@example.com",
+                "강남주민",
+                "https://cdn.momentseoul.site/profiles/resident.png",
+                LocalDate.of(1996, 3, 15),
+                Gender.FEMALE,
+                gangnamZoneId,
+                "ACTIVE"
+        );
+        String accessToken = jwtTokenProvider.issueAccessToken(memberId);
+
+        // when & then
+        mockMvc.perform(get("/api/v1/members/me")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.result").value("SUCCESS"))
+                .andExpect(jsonPath("$.data.memberId").value(memberId))
+                .andExpect(jsonPath("$.data.email").value("resident@example.com"))
+                .andExpect(jsonPath("$.data.nickname").value("강남주민"))
+                .andExpect(jsonPath("$.data.profileImageUrl").value("https://cdn.momentseoul.site/profiles/resident.png"))
+                .andExpect(jsonPath("$.data.birthDate").value("1996-03-15"))
+                .andExpect(jsonPath("$.data.gender").value("FEMALE"))
+                .andExpect(jsonPath("$.data.zone").value("강남구"))
+                .andExpect(jsonPath("$.data.password").doesNotExist())
+                .andExpect(jsonPath("$.error").doesNotExist());
+    }
+
+    @Test
+    @DisplayName("서울 비거주 로그인 회원이 내 정보를 조회하면 200 OK와 zone: null을 반환한다.")
+    void getMyProfile_nonSeoulResident_returns200WithNullZone() throws Exception {
+        // given
+        Long memberId = insertMember(
+                "visitor@example.com",
+                "서울방문객",
+                "/images/default-profile.png",
+                LocalDate.of(2000, 1, 1),
+                Gender.MALE,
+                null,
+                "ACTIVE"
+        );
+        String accessToken = jwtTokenProvider.issueAccessToken(memberId);
+
+        // when & then
+        mockMvc.perform(get("/api/v1/members/me")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.result").value("SUCCESS"))
+                .andExpect(jsonPath("$.data.memberId").value(memberId))
+                .andExpect(jsonPath("$.data.email").value("visitor@example.com"))
+                .andExpect(jsonPath("$.data.nickname").value("서울방문객"))
+                .andExpect(jsonPath("$.data.profileImageUrl").value("/images/default-profile.png"))
+                .andExpect(jsonPath("$.data.birthDate").value("2000-01-01"))
+                .andExpect(jsonPath("$.data.gender").value("MALE"))
+                .andExpect(jsonPath("$.data.zone").value(nullValue()))
+                .andExpect(jsonPath("$.error").doesNotExist());
+    }
+
+    @Test
+    @DisplayName("인증 토큰 없이 내 정보를 조회하면 401 상태와 UNAUTHORIZED 에러를 반환한다.")
+    void getMyProfile_withoutToken_returns401Unauthorized() throws Exception {
+        // given & when & then
+        mockMvc.perform(get("/api/v1/members/me"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.result").value("ERROR"))
+                .andExpect(jsonPath("$.error.code").value(CommonError.UNAUTHORIZED.getCode()));
+    }
+
+    @Test
+    @DisplayName("존재하지 않는 회원의 토큰으로 내 정보를 조회하면 404 상태와 NOT_FOUND 에러를 반환한다.")
+    void getMyProfile_nonExistingMember_returns404NotFound() throws Exception {
+        // given
+        String accessToken = jwtTokenProvider.issueAccessToken(999L);
+
+        // when & then
+        mockMvc.perform(get("/api/v1/members/me")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.result").value("ERROR"))
+                .andExpect(jsonPath("$.error.code").value(MemberError.NOT_FOUND.getCode()))
+                .andExpect(jsonPath("$.error.message").value(MemberError.NOT_FOUND.getMessage()));
+    }
+
+    @Test
+    @DisplayName("탈퇴한 회원의 토큰으로 내 정보를 조회하면 400 상태와 INACTIVE_MEMBER 에러를 반환한다.")
+    void getMyProfile_inactiveMember_returns400InactiveMember() throws Exception {
+        // given
+        Long memberId = insertMember(
+                "withdrawn@example.com",
+                "탈퇴유저",
+                "/images/default-profile.png",
+                LocalDate.of(1998, 5, 10),
+                Gender.MALE,
+                null,
+                "INACTIVE"
+        );
+        String accessToken = jwtTokenProvider.issueAccessToken(memberId);
+
+        // when & then
+        mockMvc.perform(get("/api/v1/members/me")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.result").value("ERROR"))
+                .andExpect(jsonPath("$.error.code").value(MemberError.INACTIVE_MEMBER.getCode()))
+                .andExpect(jsonPath("$.error.message").value(MemberError.INACTIVE_MEMBER.getMessage()));
+    }
+
+    @Test
+    @DisplayName("OpenAPI 명세(/v3/api-docs)에 내 정보 조회 API가 Members 태그와 JWT 인증, 에러 예시로 문서화된다.")
+    void apiDocs_includesGetMyProfileEndpoint() throws Exception {
+        // given & when & then
+        mockMvc.perform(get("/v3/api-docs"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.paths['/api/v1/members/me'].get.tags[0]").value("Members"))
+                .andExpect(jsonPath("$.paths['/api/v1/members/me'].get.summary").value("내 정보 조회"))
+                .andExpect(jsonPath("$.paths['/api/v1/members/me'].get.security").doesNotExist())
+                .andExpect(jsonPath("$.paths['/api/v1/members/me'].get.responses['200'].content['application/json']").exists())
+                .andExpect(jsonPath("$.paths['/api/v1/members/me'].get.responses['400'].content['application/json'].examples['M_009'].value.error.code").value(MemberError.INACTIVE_MEMBER.getCode()))
+                .andExpect(jsonPath("$.paths['/api/v1/members/me'].get.responses['401'].content['application/json'].examples['G_004'].value.error.code").value(CommonError.UNAUTHORIZED.getCode()))
+                .andExpect(jsonPath("$.paths['/api/v1/members/me'].get.responses['404'].content['application/json'].examples['M_008'].value.error.code").value(MemberError.NOT_FOUND.getCode()));
+    }
+
     private String toJson(Object value) {
         return objectMapper.writeValueAsString(value);
     }
@@ -607,11 +735,31 @@ class MemberControllerTest {
     }
 
     private Long insertMember(String email, String nickname) {
+        return insertMember(
+                email,
+                nickname,
+                "/images/default-profile.png",
+                LocalDate.of(1998, 5, 10),
+                Gender.MALE,
+                null,
+                "ACTIVE"
+        );
+    }
+
+    private Long insertMember(
+            String email,
+            String nickname,
+            String profileImageUrl,
+            LocalDate birthDate,
+            Gender gender,
+            Long zoneId,
+            String status
+    ) {
         LocalDateTime now = LocalDateTime.now();
         String sql = """
                 INSERT INTO member (email, nickname, password, profile_image_url, birth_date, gender,
                                     zone_id, status, created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, NULL, 'ACTIVE', ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """;
         KeyHolder keyHolder = new GeneratedKeyHolder();
         jdbcTemplate.update(connection -> {
@@ -619,11 +767,13 @@ class MemberControllerTest {
             ps.setString(1, email);
             ps.setString(2, nickname);
             ps.setString(3, "$2a$10$encodedPassword");
-            ps.setString(4, "/images/default-profile.png");
-            ps.setString(5, "1998-05-10");
-            ps.setString(6, "MALE");
-            ps.setObject(7, now);
-            ps.setObject(8, now);
+            ps.setString(4, profileImageUrl);
+            ps.setObject(5, birthDate);
+            ps.setString(6, gender.name());
+            ps.setObject(7, zoneId);
+            ps.setString(8, status);
+            ps.setObject(9, now);
+            ps.setObject(10, now);
             return ps;
         }, keyHolder);
         return keyHolder.getKey().longValue();
