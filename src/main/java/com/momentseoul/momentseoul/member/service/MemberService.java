@@ -68,6 +68,22 @@ public class MemberService {
         return member.getMemberId();
     }
 
+    @Transactional
+    public void changeNickname(Long memberId, String nickname) {
+        Member.validateNickname(nickname);
+
+        Member member = memberMapper.findById(memberId)
+                .orElseThrow(() -> new CoreException(MemberError.NOT_FOUND));
+        member.validateActive();
+
+        if (memberMapper.existsByNicknameAndMemberIdNot(nickname, memberId)) {
+            throw new CoreException(MemberError.DUPLICATE_NICKNAME);
+        }
+
+        member.changeNickname(nickname);
+        updateMemberNickname(member);
+    }
+
     private void verifySelectedZone(Long zoneId, CurrentLocation location) {
         Zone currentZone = (location == null ? CurrentLocation.empty() : location).requireZone();
         if (!currentZone.getZoneId().equals(zoneId)) {
@@ -83,6 +99,18 @@ public class MemberService {
             if (message != null && message.contains("uk_member_email")) {
                 throw new CoreException(MemberError.DUPLICATE_EMAIL);
             }
+            if (message != null && message.contains("uk_member_nickname")) {
+                throw new CoreException(MemberError.DUPLICATE_NICKNAME);
+            }
+            throw e;
+        }
+    }
+
+    private void updateMemberNickname(Member member) {
+        try {
+            memberMapper.updateNickname(member);
+        } catch (DuplicateKeyException e) {
+            String message = e.getMostSpecificCause().getMessage();
             if (message != null && message.contains("uk_member_nickname")) {
                 throw new CoreException(MemberError.DUPLICATE_NICKNAME);
             }
