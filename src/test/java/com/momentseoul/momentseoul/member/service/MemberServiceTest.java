@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.momentseoul.momentseoul.global.error.CoreException;
+import com.momentseoul.momentseoul.member.controller.dto.response.MemberProfileResponse;
 import com.momentseoul.momentseoul.member.domain.Gender;
 import com.momentseoul.momentseoul.member.exception.MemberError;
 import com.momentseoul.momentseoul.support.ServiceTest;
@@ -435,6 +436,95 @@ class MemberServiceTest {
                 .isEqualTo(MemberError.INVALID_MEMBER_INFO);
     }
 
+    @Test
+    @DisplayName("등록 동네가 있는 활성 회원의 정보를 조회하면 기본 정보와 등록 동네를 반환한다.")
+    void getProfile_memberWithZone_returnsProfileWithZone() {
+        // given
+        Long gangnamZoneId = insertGangnamZone();
+        Long memberId = insertMember(
+                "resident@example.com",
+                "강남주민",
+                "https://cdn.momentseoul.site/profiles/resident.png",
+                LocalDate.of(1996, 3, 15),
+                Gender.FEMALE,
+                gangnamZoneId,
+                "ACTIVE"
+        );
+
+        // when
+        MemberProfileResponse profile = memberService.getProfile(memberId);
+
+        // then
+        assertThat(profile.memberId()).isEqualTo(memberId);
+        assertThat(profile.email()).isEqualTo("resident@example.com");
+        assertThat(profile.nickname()).isEqualTo("강남주민");
+        assertThat(profile.profileImageUrl()).isEqualTo("https://cdn.momentseoul.site/profiles/resident.png");
+        assertThat(profile.birthDate()).isEqualTo(LocalDate.of(1996, 3, 15));
+        assertThat(profile.gender()).isEqualTo(Gender.FEMALE);
+        assertThat(profile.zone()).isEqualTo("강남구");
+    }
+
+    @Test
+    @DisplayName("서울 비거주(zoneId가 null) 활성 회원의 정보를 조회하면 zone이 null로 반환된다.")
+    void getProfile_memberWithoutZone_returnsProfileWithNullZone() {
+        // given
+        Long memberId = insertMember(
+                "visitor@example.com",
+                "서울방문객",
+                "/images/default-profile.png",
+                LocalDate.of(2000, 1, 1),
+                Gender.MALE,
+                null,
+                "ACTIVE"
+        );
+
+        // when
+        MemberProfileResponse profile = memberService.getProfile(memberId);
+
+        // then
+        assertThat(profile.memberId()).isEqualTo(memberId);
+        assertThat(profile.email()).isEqualTo("visitor@example.com");
+        assertThat(profile.nickname()).isEqualTo("서울방문객");
+        assertThat(profile.profileImageUrl()).isEqualTo("/images/default-profile.png");
+        assertThat(profile.birthDate()).isEqualTo(LocalDate.of(2000, 1, 1));
+        assertThat(profile.gender()).isEqualTo(Gender.MALE);
+        assertThat(profile.zone()).isNull();
+    }
+
+    @Test
+    @DisplayName("존재하지 않는 회원 ID로 내 정보를 조회하면 NOT_FOUND 예외가 발생한다.")
+    void getProfile_nonExistingMember_throwsNotFound() {
+        // given
+        Long nonExistingMemberId = 999L;
+
+        // when & then
+        assertThatThrownBy(() -> memberService.getProfile(nonExistingMemberId))
+                .isInstanceOf(CoreException.class)
+                .extracting(e -> ((CoreException) e).getErrorCode())
+                .isEqualTo(MemberError.NOT_FOUND);
+    }
+
+    @Test
+    @DisplayName("탈퇴한 회원의 정보를 조회하면 INACTIVE_MEMBER 예외가 발생한다.")
+    void getProfile_inactiveMember_throwsInactiveMember() {
+        // given
+        Long memberId = insertMember(
+                "withdrawn@example.com",
+                "탈퇴유저",
+                "/images/default-profile.png",
+                LocalDate.of(1998, 5, 10),
+                Gender.MALE,
+                null,
+                "INACTIVE"
+        );
+
+        // when & then
+        assertThatThrownBy(() -> memberService.getProfile(memberId))
+                .isInstanceOf(CoreException.class)
+                .extracting(e -> ((CoreException) e).getErrorCode())
+                .isEqualTo(MemberError.INACTIVE_MEMBER);
+    }
+
     private CurrentLocation insertGangnamLocation() {
         insertGangnamZone();
         Zone gangnamZone = zoneService.verifyZone(GANGNAM_LAT, GANGNAM_LNG);
@@ -468,11 +558,31 @@ class MemberServiceTest {
     }
 
     private Long insertMember(String email, String nickname) {
+        return insertMember(
+                email,
+                nickname,
+                "/images/default-profile.png",
+                LocalDate.of(1998, 5, 10),
+                Gender.MALE,
+                null,
+                "ACTIVE"
+        );
+    }
+
+    private Long insertMember(
+            String email,
+            String nickname,
+            String profileImageUrl,
+            LocalDate birthDate,
+            Gender gender,
+            Long zoneId,
+            String status
+    ) {
         LocalDateTime now = LocalDateTime.now();
         String sql = """
                 INSERT INTO member (email, nickname, password, profile_image_url, birth_date, gender,
                                     zone_id, status, created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, NULL, 'ACTIVE', ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """;
         KeyHolder keyHolder = new GeneratedKeyHolder();
         jdbcTemplate.update(connection -> {
@@ -480,11 +590,13 @@ class MemberServiceTest {
             ps.setString(1, email);
             ps.setString(2, nickname);
             ps.setString(3, "$2a$10$encodedPassword");
-            ps.setString(4, "/images/default-profile.png");
-            ps.setString(5, "1998-05-10");
-            ps.setString(6, "MALE");
-            ps.setObject(7, now);
-            ps.setObject(8, now);
+            ps.setString(4, profileImageUrl);
+            ps.setObject(5, birthDate);
+            ps.setString(6, gender.name());
+            ps.setObject(7, zoneId);
+            ps.setString(8, status);
+            ps.setObject(9, now);
+            ps.setObject(10, now);
             return ps;
         }, keyHolder);
         return keyHolder.getKey().longValue();
