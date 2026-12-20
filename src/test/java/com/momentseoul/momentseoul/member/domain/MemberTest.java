@@ -142,14 +142,30 @@ class MemberTest {
         assertThat(member.getNickname()).isEqualTo("새닉네임");
     }
 
-    @Test
-    @DisplayName("공백이 포함된 닉네임으로 변경하면 INVALID_NICKNAME 예외가 발생한다.")
-    void changeNickname_invalidNickname_throwsInvalidNickname() {
+    @ParameterizedTest
+    @ValueSource(strings = {"가나", "열글자닉네임입니다요"})
+    @DisplayName("활성 회원은 2~10자 경계값 닉네임으로 정상 변경할 수 있다.")
+    void changeNickname_boundaryLengthNickname_updatesNickname(String validNickname) {
+        // given
+        Member member = createPersistedMember(1L, 10L);
+
+        // when
+        member.changeNickname(validNickname);
+
+        // then
+        assertThat(member.getNickname()).isEqualTo(validNickname);
+    }
+
+    @ParameterizedTest
+    @NullAndEmptySource
+    @ValueSource(strings = {"가", "열한글자닉네임입니다요", "공백 닉네임", " 앞공백", "뒤공백 ", "탭\t포함"})
+    @DisplayName("규칙에 맞지 않는 닉네임으로 변경하면 INVALID_NICKNAME 예외가 발생한다.")
+    void changeNickname_invalidNickname_throwsInvalidNickname(String invalidNickname) {
         // given
         Member member = createPersistedMember(1L, 10L);
 
         // when & then
-        assertThatThrownBy(() -> member.changeNickname("공백 닉네임"))
+        assertThatThrownBy(() -> member.changeNickname(invalidNickname))
                 .isInstanceOf(CoreException.class)
                 .extracting(e -> ((CoreException) e).getErrorCode())
                 .isEqualTo(MemberError.INVALID_NICKNAME);

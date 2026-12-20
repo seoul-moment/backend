@@ -3,6 +3,7 @@ package com.momentseoul.momentseoul.global.swagger.member;
 import com.momentseoul.momentseoul.global.error.CommonError;
 import com.momentseoul.momentseoul.global.swagger.ApiErrorCodes;
 import com.momentseoul.momentseoul.member.controller.dto.request.MemberSignUpRequest;
+import com.momentseoul.momentseoul.member.controller.dto.request.NicknameChangeRequest;
 import com.momentseoul.momentseoul.member.controller.dto.response.DuplicateCheckResponse;
 import com.momentseoul.momentseoul.member.controller.dto.response.MemberProfileResponse;
 import com.momentseoul.momentseoul.member.controller.dto.response.MemberSignUpResponse;
@@ -100,5 +101,24 @@ public interface MemberControllerDoc {
     )
     com.momentseoul.momentseoul.global.response.ApiResponse<MemberProfileResponse> getMyProfile(
             @Parameter(hidden = true) Long memberId
+    );
+
+    @Operation(
+            summary = "닉네임 변경",
+            description = "로그인한 회원의 닉네임을 변경합니다. 공백 없이 2~10자여야 하며, 다른 회원이 이미 사용 중인 닉네임으로는 변경할 수 없습니다."
+    )
+    @ApiResponse(responseCode = "200", description = "닉네임 변경 성공")
+    @ApiErrorCodes(
+            member = {
+                    MemberError.INVALID_NICKNAME,
+                    MemberError.DUPLICATE_NICKNAME,
+                    MemberError.NOT_FOUND,
+                    MemberError.INACTIVE_MEMBER
+            },
+            common = {CommonError.INVALID_REQUEST, CommonError.UNAUTHORIZED}
+    )
+    com.momentseoul.momentseoul.global.response.ApiResponse<Void> changeNickname(
+            @Parameter(hidden = true) Long memberId,
+            NicknameChangeRequest request
     );
 }
