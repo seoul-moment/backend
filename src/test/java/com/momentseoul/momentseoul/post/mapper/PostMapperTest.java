@@ -245,6 +245,90 @@ class PostMapperTest {
         assertThat(result).isNotNull().isEmpty();
     }
 
+    // ===================== findFeed =====================
+
+    @Test
+    @DisplayName("피드를 조회하면 현재 Zone의 ACTIVE 게시글만 post_id 내림차순으로 반환한다.")
+    void findFeed_mixedPosts_returnsOnlySameZoneActivePostsOrderedByPostIdDesc() {
+        // given
+        Long first = insertPost(memberId, zoneId, "ACTIVE", LocalDateTime.of(2026, 12, 15, 10, 0));
+        Long second = insertPost(memberId, zoneId, "ACTIVE", LocalDateTime.of(2026, 12, 16, 10, 0));
+        insertPost(memberId, zoneId, "DELETED", LocalDateTime.of(2026, 12, 16, 11, 0));
+        insertPost(memberId, otherZoneId, "ACTIVE", LocalDateTime.of(2026, 12, 16, 12, 0));
+        Long third = insertPost(memberId, zoneId, "ACTIVE", LocalDateTime.of(2026, 12, 17, 10, 0));
+
+        // when
+        List<Post> result = postMapper.findFeed(zoneId, null, 20);
+
+        // then
+        assertThat(result).extracting(Post::getPostId).containsExactly(third, second, first);
+    }
+
+    @Test
+    @DisplayName("커서를 전달하면 커서보다 작은 post_id의 게시글만 반환한다.")
+    void findFeed_withCursor_returnsPostsBeforeCursor() {
+        // given
+        Long first = insertPost(memberId, zoneId, "ACTIVE", LocalDateTime.of(2026, 12, 15, 10, 0));
+        Long second = insertPost(memberId, zoneId, "ACTIVE", LocalDateTime.of(2026, 12, 16, 10, 0));
+        Long third = insertPost(memberId, zoneId, "ACTIVE", LocalDateTime.of(2026, 12, 17, 10, 0));
+
+        // when
+        List<Post> result = postMapper.findFeed(zoneId, third, 20);
+
+        // then
+        assertThat(result).extracting(Post::getPostId).containsExactly(second, first);
+    }
+
+    @Test
+    @DisplayName("limit보다 게시글이 많으면 최신 게시글부터 limit개만 반환한다.")
+    void findFeed_morePostsThanLimit_returnsLatestPostsUpToLimit() {
+        // given
+        insertPost(memberId, zoneId, "ACTIVE", LocalDateTime.of(2026, 12, 15, 10, 0));
+        Long second = insertPost(memberId, zoneId, "ACTIVE", LocalDateTime.of(2026, 12, 16, 10, 0));
+        Long third = insertPost(memberId, zoneId, "ACTIVE", LocalDateTime.of(2026, 12, 17, 10, 0));
+
+        // when
+        List<Post> result = postMapper.findFeed(zoneId, null, 2);
+
+        // then
+        assertThat(result).extracting(Post::getPostId).containsExactly(third, second);
+    }
+
+    @Test
+    @DisplayName("피드 게시글은 저장된 필드가 Post 도메인으로 매핑된다.")
+    void findFeed_activePost_mapsPostFields() {
+        // given
+        LocalDateTime createdAt = LocalDateTime.of(2026, 12, 15, 10, 0);
+        Long postId = insertPost(memberId, zoneId, "ACTIVE", createdAt);
+
+        // when
+        List<Post> result = postMapper.findFeed(zoneId, null, 20);
+
+        // then
+        assertThat(result).singleElement().satisfies(post -> {
+            assertThat(post.getPostId()).isEqualTo(postId);
+            assertThat(post.getMemberId()).isEqualTo(memberId);
+            assertThat(post.getZoneId()).isEqualTo(zoneId);
+            assertThat(post.getResidentType()).isEqualTo(ResidentType.RESIDENT);
+            assertThat(post.getContent()).isEqualTo("게시글 본문");
+            assertThat(post.getStatus()).isEqualTo(PostStatus.ACTIVE);
+            assertThat(post.getCreatedAt()).isEqualTo(createdAt);
+        });
+    }
+
+    @Test
+    @DisplayName("현재 Zone에 게시글이 없으면 빈 리스트를 반환한다.")
+    void findFeed_noPost_returnsEmptyList() {
+        // given
+        insertPost(memberId, otherZoneId, "ACTIVE", LocalDateTime.of(2026, 12, 15, 10, 0));
+
+        // when
+        List<Post> result = postMapper.findFeed(zoneId, null, 20);
+
+        // then
+        assertThat(result).isNotNull().isEmpty();
+    }
+
     // ===================== updateStatus =====================
 
     @Test
