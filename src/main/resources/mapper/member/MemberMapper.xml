@@ -63,4 +63,11 @@
           AND status = 'ACTIVE'
     </update>
 
+    <update id="updateProfileImage">
+        UPDATE member
+        SET profile_image_url = #{profileImageUrl},
+            updated_at = #{updatedAt}
+        WHERE member_id = #{memberId}
+    </update>
+
 </mapper>

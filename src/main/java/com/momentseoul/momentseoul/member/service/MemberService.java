@@ -3,6 +3,7 @@ package com.momentseoul.momentseoul.member.service;
 import com.momentseoul.momentseoul.auth.infrastructure.AccessTokenBlacklistRepository;
 import com.momentseoul.momentseoul.auth.infrastructure.RefreshTokenRepository;
 import com.momentseoul.momentseoul.global.error.CoreException;
+import com.momentseoul.momentseoul.image.util.ImageUrlValidator;
 import com.momentseoul.momentseoul.member.controller.dto.response.MemberProfileResponse;
 import com.momentseoul.momentseoul.member.domain.Gender;
 import com.momentseoul.momentseoul.member.domain.Member;
@@ -29,6 +30,7 @@ public class MemberService {
     private final PasswordEncoder passwordEncoder;
     private final RefreshTokenRepository refreshTokenRepository;
     private final AccessTokenBlacklistRepository accessTokenBlacklistRepository;
+    private final ImageUrlValidator imageUrlValidator;
 
     public MemberProfileResponse getProfile(Long memberId) {
         Member member = memberMapper.findById(memberId)
@@ -131,6 +133,20 @@ public class MemberService {
 
         refreshTokenRepository.deleteByMemberId(memberId);
         accessTokenBlacklistRepository.blacklist(accessTokenJti, accessTokenRemainingValidity);
+    }
+
+    @Transactional
+    public String changeProfileImage(Long memberId, String profileImageUrl) {
+        if (profileImageUrl != null) {
+            imageUrlValidator.validate(profileImageUrl);
+        }
+
+        Member member = memberMapper.findById(memberId)
+                .orElseThrow(() -> new CoreException(MemberError.NOT_FOUND));
+
+        member.changeProfileImage(profileImageUrl);
+        memberMapper.updateProfileImage(member);
+        return member.getProfileImageUrl();
     }
 
     private String findZoneName(Long zoneId) {

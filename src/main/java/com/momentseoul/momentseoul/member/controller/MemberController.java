@@ -7,9 +7,11 @@ import com.momentseoul.momentseoul.global.swagger.member.MemberControllerDoc;
 import com.momentseoul.momentseoul.member.controller.dto.request.MemberSignUpRequest;
 import com.momentseoul.momentseoul.member.controller.dto.request.NicknameChangeRequest;
 import com.momentseoul.momentseoul.member.controller.dto.request.PasswordChangeRequest;
+import com.momentseoul.momentseoul.member.controller.dto.request.ProfileImageUpdateRequest;
 import com.momentseoul.momentseoul.member.controller.dto.response.DuplicateCheckResponse;
 import com.momentseoul.momentseoul.member.controller.dto.response.MemberProfileResponse;
 import com.momentseoul.momentseoul.member.controller.dto.response.MemberSignUpResponse;
+import com.momentseoul.momentseoul.member.controller.dto.response.ProfileImageUpdateResponse;
 import com.momentseoul.momentseoul.member.service.MemberService;
 import com.momentseoul.momentseoul.zone.resolver.CurrentLocation;
 import com.momentseoul.momentseoul.zone.resolver.CurrentZone;
@@ -98,5 +100,15 @@ public class MemberController implements MemberControllerDoc {
                 jwtTokenProvider.getRemainingValidity(jwt)
         );
         return ApiResponse.success();
+    }
+
+    @Override
+    @PatchMapping("/me/profile-image")
+    public ApiResponse<ProfileImageUpdateResponse> updateProfileImage(
+            @LoginMemberId Long memberId,
+            @RequestBody ProfileImageUpdateRequest request
+    ) {
+        String updatedProfileImageUrl = memberService.changeProfileImage(memberId, request.profileImageUrl());
+        return ApiResponse.success(ProfileImageUpdateResponse.of(updatedProfileImageUrl));
     }
 }

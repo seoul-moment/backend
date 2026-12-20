@@ -26,4 +26,6 @@ public interface MemberMapper {
     void updateNickname(Member member);
 
     int updatePassword(Member member);
+
+    int updateProfileImage(Member member);
 }

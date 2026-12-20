@@ -11,10 +11,13 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.momentseoul.momentseoul.auth.controller.dto.request.LoginRequest;
 import com.momentseoul.momentseoul.auth.controller.dto.request.TokenReissueRequest;
 import com.momentseoul.momentseoul.auth.util.JwtTokenProvider;
+import com.momentseoul.momentseoul.global.config.StorageProperties;
 import com.momentseoul.momentseoul.global.error.CommonError;
+import com.momentseoul.momentseoul.image.exception.ImageError;
 import com.momentseoul.momentseoul.member.controller.dto.request.MemberSignUpRequest;
 import com.momentseoul.momentseoul.member.controller.dto.request.NicknameChangeRequest;
 import com.momentseoul.momentseoul.member.controller.dto.request.PasswordChangeRequest;
+import com.momentseoul.momentseoul.member.controller.dto.request.ProfileImageUpdateRequest;
 import com.momentseoul.momentseoul.member.domain.Gender;
 import com.momentseoul.momentseoul.member.exception.MemberError;
 import com.momentseoul.momentseoul.support.ApiTest;
@@ -25,6 +28,7 @@ import java.sql.Statement;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.Map;
+import java.util.UUID;
 import javax.sql.DataSource;
 import lombok.RequiredArgsConstructor;
 import org.junit.jupiter.api.DisplayName;
@@ -57,6 +61,7 @@ class MemberControllerTest {
     private final JdbcTemplate jdbcTemplate;
     private final DataSource dataSource;
     private final PasswordEncoder passwordEncoder;
+    private final StorageProperties storageProperties;
     private final StringRedisTemplate redisTemplate;
     private final ObjectMapper objectMapper;
 
@@ -1197,6 +1202,208 @@ class MemberControllerTest {
                 .andExpect(jsonPath("$.paths['/api/v1/members/me/password'].patch.responses['400'].content['application/json'].examples['G_002'].value.error.code").value(CommonError.INVALID_REQUEST.getCode()))
                 .andExpect(jsonPath("$.paths['/api/v1/members/me/password'].patch.responses['401'].content['application/json'].examples['G_004'].value.error.code").value(CommonError.UNAUTHORIZED.getCode()))
                 .andExpect(jsonPath("$.paths['/api/v1/members/me/password'].patch.responses['404'].content['application/json'].examples['M_008'].value.error.code").value(MemberError.NOT_FOUND.getCode()));
+    }
+
+    @Test
+    @DisplayName("서비스 이미지 저장소 URL로 프로필 이미지 변경을 요청하면 200 OK와 변경된 URL을 반환하고 DB가 갱신된다.")
+    void updateProfileImage_validStorageUrl_returns200AndUpdatesDb() throws Exception {
+        // given
+        Long memberId = insertMember("profile@example.com", "프로필유저");
+        String accessToken = jwtTokenProvider.issueAccessToken(memberId);
+        String newImageUrl = validImageUrl("jpg");
+        String body = toJson(new ProfileImageUpdateRequest(newImageUrl));
+
+        // when
+        mockMvc.perform(patch("/api/v1/members/me/profile-image")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.result").value("SUCCESS"))
+                .andExpect(jsonPath("$.data.profileImageUrl").value(newImageUrl))
+                .andExpect(jsonPath("$.error").doesNotExist());
+
+        // then
+        String savedUrl = jdbcTemplate.queryForObject(
+                "SELECT profile_image_url FROM member WHERE member_id = ?",
+                String.class,
+                memberId
+        );
+        assertThat(savedUrl).isEqualTo(newImageUrl);
+    }
+
+    @Test
+    @DisplayName("프로필 이미지 변경 요청에 null을 전달하면 200 OK와 기본 이미지 URL을 반환하고 DB가 기본 이미지로 복귀된다.")
+    void updateProfileImage_nullUrl_returns200AndResetsToDefaultImageInDb() throws Exception {
+        // given
+        Long memberId = insertMember("profile@example.com", "프로필유저");
+        jdbcTemplate.update(
+                "UPDATE member SET profile_image_url = ? WHERE member_id = ?",
+                validImageUrl("png"), memberId
+        );
+        String accessToken = jwtTokenProvider.issueAccessToken(memberId);
+        String body = toJson(new ProfileImageUpdateRequest(null));
+
+        // when
+        mockMvc.perform(patch("/api/v1/members/me/profile-image")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.result").value("SUCCESS"))
+                .andExpect(jsonPath("$.data.profileImageUrl").value("/images/default-profile.png"))
+                .andExpect(jsonPath("$.error").doesNotExist());
+
+        // then
+        String savedUrl = jdbcTemplate.queryForObject(
+                "SELECT profile_image_url FROM member WHERE member_id = ?",
+                String.class,
+                memberId
+        );
+        assertThat(savedUrl).isEqualTo("/images/default-profile.png");
+    }
+
+    @Test
+    @DisplayName("외부 도메인 이미지 URL로 프로필 이미지 변경을 요청하면 400 상태와 INVALID_IMAGE_URL 에러를 반환하고 DB는 변경되지 않는다.")
+    void updateProfileImage_externalUrl_returns400InvalidImageUrlWithoutUpdatingDb() throws Exception {
+        // given
+        Long memberId = insertMember("profile@example.com", "프로필유저");
+        String accessToken = jwtTokenProvider.issueAccessToken(memberId);
+        String externalUrl = "https://evil.example.com/" + storageProperties.bucket() + "/" + UUID.randomUUID() + ".jpg";
+        String body = toJson(new ProfileImageUpdateRequest(externalUrl));
+
+        // when & then
+        mockMvc.perform(patch("/api/v1/members/me/profile-image")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.result").value("ERROR"))
+                .andExpect(jsonPath("$.error.code").value(ImageError.INVALID_IMAGE_URL.getCode()))
+                .andExpect(jsonPath("$.error.message").value(ImageError.INVALID_IMAGE_URL.getMessage()));
+
+        String savedUrl = jdbcTemplate.queryForObject(
+                "SELECT profile_image_url FROM member WHERE member_id = ?",
+                String.class,
+                memberId
+        );
+        assertThat(savedUrl).isEqualTo("/images/default-profile.png");
+    }
+
+    @Test
+    @DisplayName("공백 문자열로 프로필 이미지 변경을 요청하면 400 상태와 INVALID_IMAGE_URL 에러를 반환한다.")
+    void updateProfileImage_blankUrl_returns400InvalidImageUrl() throws Exception {
+        // given
+        Long memberId = insertMember("profile@example.com", "프로필유저");
+        String accessToken = jwtTokenProvider.issueAccessToken(memberId);
+        String body = toJson(new ProfileImageUpdateRequest("   "));
+
+        // when & then
+        mockMvc.perform(patch("/api/v1/members/me/profile-image")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.result").value("ERROR"))
+                .andExpect(jsonPath("$.error.code").value(ImageError.INVALID_IMAGE_URL.getCode()));
+    }
+
+    @Test
+    @DisplayName("인증 토큰 없이 프로필 이미지 변경을 요청하면 401 상태와 UNAUTHORIZED 에러를 반환한다.")
+    void updateProfileImage_withoutToken_returns401Unauthorized() throws Exception {
+        // given
+        String body = toJson(new ProfileImageUpdateRequest(validImageUrl("jpg")));
+
+        // when & then
+        mockMvc.perform(patch("/api/v1/members/me/profile-image")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.result").value("ERROR"))
+                .andExpect(jsonPath("$.error.code").value(CommonError.UNAUTHORIZED.getCode()));
+    }
+
+    @Test
+    @DisplayName("존재하지 않는 회원의 토큰으로 프로필 이미지 변경을 요청하면 404 상태와 NOT_FOUND 에러를 반환한다.")
+    void updateProfileImage_nonExistingMember_returns404NotFound() throws Exception {
+        // given
+        String accessToken = jwtTokenProvider.issueAccessToken(999L);
+        String body = toJson(new ProfileImageUpdateRequest(validImageUrl("jpg")));
+
+        // when & then
+        mockMvc.perform(patch("/api/v1/members/me/profile-image")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.result").value("ERROR"))
+                .andExpect(jsonPath("$.error.code").value(MemberError.NOT_FOUND.getCode()));
+    }
+
+    @Test
+    @DisplayName("탈퇴한 회원이 프로필 이미지 변경을 요청하면 400 상태와 INACTIVE_MEMBER 에러를 반환하고 DB는 변경되지 않는다.")
+    void updateProfileImage_inactiveMember_returns400InactiveMemberWithoutUpdatingDb() throws Exception {
+        // given
+        Long memberId = insertMember("withdrawn@example.com", "탈퇴유저");
+        jdbcTemplate.update(
+                "UPDATE member SET status = 'INACTIVE', deleted_at = NOW() WHERE member_id = ?",
+                memberId
+        );
+        String accessToken = jwtTokenProvider.issueAccessToken(memberId);
+        String body = toJson(new ProfileImageUpdateRequest(validImageUrl("jpg")));
+
+        // when & then
+        mockMvc.perform(patch("/api/v1/members/me/profile-image")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.result").value("ERROR"))
+                .andExpect(jsonPath("$.error.code").value(MemberError.INACTIVE_MEMBER.getCode()));
+
+        String savedUrl = jdbcTemplate.queryForObject(
+                "SELECT profile_image_url FROM member WHERE member_id = ?",
+                String.class,
+                memberId
+        );
+        assertThat(savedUrl).isEqualTo("/images/default-profile.png");
+    }
+
+    @Test
+    @DisplayName("요청 본문 없이 프로필 이미지 변경을 요청하면 400 상태와 INVALID_REQUEST 에러를 반환한다.")
+    void updateProfileImage_missingBody_returns400InvalidRequest() throws Exception {
+        // given
+        Long memberId = insertMember("profile@example.com", "프로필유저");
+        String accessToken = jwtTokenProvider.issueAccessToken(memberId);
+
+        // when & then
+        mockMvc.perform(patch("/api/v1/members/me/profile-image")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
+                        .contentType(MediaType.APPLICATION_JSON))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.result").value("ERROR"))
+                .andExpect(jsonPath("$.error.code").value(CommonError.INVALID_REQUEST.getCode()));
+    }
+
+    @Test
+    @DisplayName("OpenAPI 명세(/v3/api-docs)에 프로필 이미지 변경 API가 Members 태그와 에러 예시로 문서화된다.")
+    void apiDocs_includesUpdateProfileImageEndpoint() throws Exception {
+        // given & when & then
+        mockMvc.perform(get("/v3/api-docs"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.paths['/api/v1/members/me/profile-image'].patch.tags[0]").value("Members"))
+                .andExpect(jsonPath("$.paths['/api/v1/members/me/profile-image'].patch.summary").value("프로필 이미지 변경"))
+                .andExpect(jsonPath("$.paths['/api/v1/members/me/profile-image'].patch.security").doesNotExist())
+                .andExpect(jsonPath("$.paths['/api/v1/members/me/profile-image'].patch.responses['200'].content['application/json']").exists())
+                .andExpect(jsonPath("$.paths['/api/v1/members/me/profile-image'].patch.responses['400'].content['application/json'].examples['I_005'].value.error.code").value(ImageError.INVALID_IMAGE_URL.getCode()))
+                .andExpect(jsonPath("$.paths['/api/v1/members/me/profile-image'].patch.responses['400'].content['application/json'].examples['M_009'].value.error.code").value(MemberError.INACTIVE_MEMBER.getCode()))
+                .andExpect(jsonPath("$.paths['/api/v1/members/me/profile-image'].patch.responses['400'].content['application/json'].examples['G_002'].value.error.code").value(CommonError.INVALID_REQUEST.getCode()))
+                .andExpect(jsonPath("$.paths['/api/v1/members/me/profile-image'].patch.responses['401'].content['application/json'].examples['G_004'].value.error.code").value(CommonError.UNAUTHORIZED.getCode()))
+                .andExpect(jsonPath("$.paths['/api/v1/members/me/profile-image'].patch.responses['404'].content['application/json'].examples['M_008'].value.error.code").value(MemberError.NOT_FOUND.getCode()));
+    }
+
+    private String validImageUrl(String extension) {
+        return storageProperties.publicUrl() + "/" + storageProperties.bucket() + "/" + UUID.randomUUID() + "." + extension;
     }
 
     private String toJson(Object value) {

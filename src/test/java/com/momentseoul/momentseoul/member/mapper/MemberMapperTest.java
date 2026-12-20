@@ -17,6 +17,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.jdbc.support.KeyHolder;
+import org.springframework.test.util.ReflectionTestUtils;
 
 @RepositoryTest
 @RequiredArgsConstructor
@@ -357,6 +358,52 @@ class MemberMapperTest {
 
         // then
         assertThat(updated).isEqualTo(0);
+    }
+
+    @Test
+    @DisplayName("존재하는 회원의 프로필 이미지를 수정하면 DB의 profile_image_url과 updated_at이 갱신된다.")
+    void updateProfileImage_existingMember_updatesProfileImageUrlAndUpdatedAt() {
+        // given
+        Long memberId = insertMember("profile@example.com", "프로필유저", "ACTIVE");
+        LocalDateTime initialUpdatedAt = LocalDateTime.of(2026, 1, 1, 0, 0);
+        jdbcTemplate.update(
+                "UPDATE member SET updated_at = ? WHERE member_id = ?",
+                initialUpdatedAt, memberId
+        );
+        Member member = memberMapper.findById(memberId).orElseThrow();
+        String newUrl = "https://images.momentseoul.site/moment-seoul-images/550e8400-e29b-41d4-a716-446655440000.jpg";
+        member.changeProfileImage(newUrl);
+
+        // when
+        int updatedRows = memberMapper.updateProfileImage(member);
+
+        // then
+        assertThat(updatedRows).isEqualTo(1);
+        Member reloaded = memberMapper.findById(memberId).orElseThrow();
+        assertThat(reloaded.getProfileImageUrl()).isEqualTo(newUrl);
+        assertThat(reloaded.getUpdatedAt()).isAfter(initialUpdatedAt);
+    }
+
+    @Test
+    @DisplayName("존재하지 않는 회원의 프로필 이미지를 수정하면 0건을 반환한다.")
+    void updateProfileImage_nonExistingMember_returnsZero() {
+        // given
+        Member member = Member.create(
+                "ghost@example.com",
+                "없는유저",
+                "$2a$10$encodedPassword",
+                LocalDate.of(1998, 5, 10),
+                Gender.MALE,
+                null
+        );
+        ReflectionTestUtils.setField(member, "memberId", 999L);
+        member.changeProfileImage("https://images.momentseoul.site/moment-seoul-images/550e8400-e29b-41d4-a716-446655440000.jpg");
+
+        // when
+        int updatedRows = memberMapper.updateProfileImage(member);
+
+        // then
+        assertThat(updatedRows).isZero();
     }
 
     private Long insertMember(String email, String nickname, String status) {
