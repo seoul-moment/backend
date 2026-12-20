@@ -1,11 +1,13 @@
 package com.momentseoul.momentseoul.member.service;
 
 import com.momentseoul.momentseoul.global.error.CoreException;
+import com.momentseoul.momentseoul.member.controller.dto.response.MemberProfileResponse;
 import com.momentseoul.momentseoul.member.domain.Gender;
 import com.momentseoul.momentseoul.member.domain.Member;
 import com.momentseoul.momentseoul.member.exception.MemberError;
 import com.momentseoul.momentseoul.member.mapper.MemberMapper;
 import com.momentseoul.momentseoul.zone.domain.Zone;
+import com.momentseoul.momentseoul.zone.mapper.ZoneMapper;
 import com.momentseoul.momentseoul.zone.resolver.CurrentLocation;
 import java.time.LocalDate;
 import lombok.RequiredArgsConstructor;
@@ -20,7 +22,17 @@ import org.springframework.transaction.annotation.Transactional;
 public class MemberService {
 
     private final MemberMapper memberMapper;
+    private final ZoneMapper zoneMapper;
     private final PasswordEncoder passwordEncoder;
+
+    public MemberProfileResponse getProfile(Long memberId) {
+        Member member = memberMapper.findById(memberId)
+                .orElseThrow(() -> new CoreException(MemberError.NOT_FOUND));
+        member.validateActive();
+
+        String zoneName = findZoneName(member.getZoneId());
+        return MemberProfileResponse.of(member, zoneName);
+    }
 
     public boolean isEmailAvailable(String email) {
         Member.validateEmail(email);
@@ -66,6 +78,15 @@ public class MemberService {
         Member member = Member.create(email, nickname, encodedPassword, birthDate, gender, zoneId);
         saveMember(member);
         return member.getMemberId();
+    }
+
+    private String findZoneName(Long zoneId) {
+        if (zoneId == null) {
+            return null;
+        }
+        return zoneMapper.findById(zoneId)
+                .map(Zone::getZoneName)
+                .orElse(null);
     }
 
     private void verifySelectedZone(Long zoneId, CurrentLocation location) {
