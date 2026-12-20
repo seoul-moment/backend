@@ -10,4 +10,11 @@
         AND status = 'ACTIVE'
     </update>
 
+    <select id="countByPostId" resultType="long">
+        SELECT COUNT(*)
+        FROM comment
+        WHERE post_id = #{postId}
+        AND status = 'ACTIVE'
+    </select>
+
 </mapper>

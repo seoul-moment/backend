@@ -11,4 +11,6 @@ public interface CommentMapper {
             @Param("postId") Long postId,
             @Param("updatedAt") LocalDateTime updatedAt
     );
+
+    long countByPostId(@Param("postId") Long postId);
 }
