@@ -22,4 +22,6 @@ public interface MemberMapper {
     Optional<Member> findByEmail(@Param("email") String email);
 
     void save(Member member);
+
+    void updateNickname(Member member);
 }
