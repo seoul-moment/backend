@@ -5,6 +5,7 @@ import com.momentseoul.momentseoul.global.response.ApiResponse;
 import com.momentseoul.momentseoul.global.swagger.member.MemberControllerDoc;
 import com.momentseoul.momentseoul.member.controller.dto.request.MemberSignUpRequest;
 import com.momentseoul.momentseoul.member.controller.dto.response.DuplicateCheckResponse;
+import com.momentseoul.momentseoul.member.controller.dto.response.MemberProfileResponse;
 import com.momentseoul.momentseoul.member.controller.dto.response.MemberSignUpResponse;
 import com.momentseoul.momentseoul.member.service.MemberService;
 import com.momentseoul.momentseoul.zone.resolver.CurrentLocation;
@@ -58,5 +59,11 @@ public class MemberController implements MemberControllerDoc {
     ) {
         boolean available = memberService.isNicknameAvailable(nickname, memberId);
         return ApiResponse.success(new DuplicateCheckResponse(available));
+    }
+
+    @Override
+    @GetMapping("/me")
+    public ApiResponse<MemberProfileResponse> getMyProfile(@LoginMemberId Long memberId) {
+        return ApiResponse.success(memberService.getProfile(memberId));
     }
 }
