@@ -3,7 +3,9 @@ package com.momentseoul.momentseoul.member.service;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.momentseoul.momentseoul.global.config.StorageProperties;
 import com.momentseoul.momentseoul.global.error.CoreException;
+import com.momentseoul.momentseoul.image.exception.ImageError;
 import com.momentseoul.momentseoul.member.controller.dto.response.MemberProfileResponse;
 import com.momentseoul.momentseoul.member.domain.Gender;
 import com.momentseoul.momentseoul.member.exception.MemberError;
@@ -45,6 +47,7 @@ class MemberServiceTest {
     private final MemberService memberService;
     private final ZoneService zoneService;
     private final PasswordEncoder passwordEncoder;
+    private final StorageProperties storageProperties;
     private final JdbcTemplate jdbcTemplate;
     private final StringRedisTemplate redisTemplate;
 
@@ -856,6 +859,188 @@ class MemberServiceTest {
                 .isInstanceOf(CoreException.class)
                 .extracting(e -> ((CoreException) e).getErrorCode())
                 .isEqualTo(MemberError.NOT_FOUND);
+    }
+
+    @Test
+    @DisplayName("서비스 이미지 저장소 URL로 프로필 이미지를 변경하면 DB가 갱신되고 변경된 URL을 반환한다.")
+    void changeProfileImage_validStorageUrl_updatesDbAndReturnsUrl() {
+        // given
+        Long memberId = insertMember("profile@example.com", "프로필유저");
+        LocalDateTime initialUpdatedAt = LocalDateTime.of(2026, 1, 1, 0, 0);
+        jdbcTemplate.update("UPDATE member SET updated_at = ? WHERE member_id = ?", initialUpdatedAt, memberId);
+        String newImageUrl = validImageUrl("jpg");
+
+        // when
+        String updatedUrl = memberService.changeProfileImage(memberId, newImageUrl);
+
+        // then
+        assertThat(updatedUrl).isEqualTo(newImageUrl);
+        Map<String, Object> saved = jdbcTemplate.queryForMap(
+                "SELECT profile_image_url, updated_at FROM member WHERE member_id = ?",
+                memberId
+        );
+        assertThat(saved.get("profile_image_url")).isEqualTo(newImageUrl);
+        assertThat((LocalDateTime) saved.get("updated_at")).isAfter(initialUpdatedAt);
+    }
+
+    @Test
+    @DisplayName("프로필 이미지 변경 시 null을 전달하면 기본 프로필 이미지로 DB가 복귀된다.")
+    void changeProfileImage_nullUrl_resetsToDefaultImageInDb() {
+        // given
+        Long memberId = insertMember("profile@example.com", "프로필유저");
+        String existingUrl = validImageUrl("png");
+        jdbcTemplate.update("UPDATE member SET profile_image_url = ? WHERE member_id = ?", existingUrl, memberId);
+
+        // when
+        String updatedUrl = memberService.changeProfileImage(memberId, null);
+
+        // then
+        assertThat(updatedUrl).isEqualTo("/images/default-profile.png");
+        String savedUrl = jdbcTemplate.queryForObject(
+                "SELECT profile_image_url FROM member WHERE member_id = ?",
+                String.class,
+                memberId
+        );
+        assertThat(savedUrl).isEqualTo("/images/default-profile.png");
+    }
+
+    @Test
+    @DisplayName("외부 도메인의 이미지 URL로 프로필 이미지를 변경하면 INVALID_IMAGE_URL 예외가 발생하고 DB는 변경되지 않는다.")
+    void changeProfileImage_externalUrl_throwsInvalidImageUrlWithoutUpdatingDb() {
+        // given
+        Long memberId = insertMember("profile@example.com", "프로필유저");
+        String externalUrl = "https://evil.example.com/" + storageProperties.bucket() + "/" + UUID.randomUUID() + ".jpg";
+
+        // when & then
+        assertThatThrownBy(() -> memberService.changeProfileImage(memberId, externalUrl))
+                .isInstanceOf(CoreException.class)
+                .extracting(e -> ((CoreException) e).getErrorCode())
+                .isEqualTo(ImageError.INVALID_IMAGE_URL);
+
+        String savedUrl = jdbcTemplate.queryForObject(
+                "SELECT profile_image_url FROM member WHERE member_id = ?",
+                String.class,
+                memberId
+        );
+        assertThat(savedUrl).isEqualTo("/images/default-profile.png");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", "   "})
+    @DisplayName("빈 문자열이나 공백 URL로 프로필 이미지를 변경하면 INVALID_IMAGE_URL 예외가 발생하고 DB는 변경되지 않는다.")
+    void changeProfileImage_blankUrl_throwsInvalidImageUrlWithoutUpdatingDb(String blankUrl) {
+        // given
+        Long memberId = insertMember("profile@example.com", "프로필유저");
+        String existingUrl = validImageUrl("webp");
+        jdbcTemplate.update("UPDATE member SET profile_image_url = ? WHERE member_id = ?", existingUrl, memberId);
+
+        // when & then
+        assertThatThrownBy(() -> memberService.changeProfileImage(memberId, blankUrl))
+                .isInstanceOf(CoreException.class)
+                .extracting(e -> ((CoreException) e).getErrorCode())
+                .isEqualTo(ImageError.INVALID_IMAGE_URL);
+
+        String savedUrl = jdbcTemplate.queryForObject(
+                "SELECT profile_image_url FROM member WHERE member_id = ?",
+                String.class,
+                memberId
+        );
+        assertThat(savedUrl).isEqualTo(existingUrl);
+    }
+
+    @Test
+    @DisplayName("버킷이 다른 저장소 URL로 프로필 이미지를 변경하면 INVALID_IMAGE_URL 예외가 발생한다.")
+    void changeProfileImage_differentBucketUrl_throwsInvalidImageUrl() {
+        // given
+        Long memberId = insertMember("profile@example.com", "프로필유저");
+        String wrongBucketUrl = storageProperties.publicUrl() + "/other-bucket/" + UUID.randomUUID() + ".jpg";
+
+        // when & then
+        assertThatThrownBy(() -> memberService.changeProfileImage(memberId, wrongBucketUrl))
+                .isInstanceOf(CoreException.class)
+                .extracting(e -> ((CoreException) e).getErrorCode())
+                .isEqualTo(ImageError.INVALID_IMAGE_URL);
+    }
+
+    @Test
+    @DisplayName("허용되지 않은 확장자의 저장소 URL로 프로필 이미지를 변경하면 INVALID_IMAGE_URL 예외가 발생한다.")
+    void changeProfileImage_disallowedExtensionUrl_throwsInvalidImageUrl() {
+        // given
+        Long memberId = insertMember("profile@example.com", "프로필유저");
+        String gifUrl = validImageUrl("gif");
+
+        // when & then
+        assertThatThrownBy(() -> memberService.changeProfileImage(memberId, gifUrl))
+                .isInstanceOf(CoreException.class)
+                .extracting(e -> ((CoreException) e).getErrorCode())
+                .isEqualTo(ImageError.INVALID_IMAGE_URL);
+    }
+
+    @Test
+    @DisplayName("존재하지 않는 회원이 프로필 이미지를 변경하면 NOT_FOUND 예외가 발생한다.")
+    void changeProfileImage_nonExistingMember_throwsNotFound() {
+        // given
+        String newImageUrl = validImageUrl("jpg");
+
+        // when & then
+        assertThatThrownBy(() -> memberService.changeProfileImage(999L, newImageUrl))
+                .isInstanceOf(CoreException.class)
+                .extracting(e -> ((CoreException) e).getErrorCode())
+                .isEqualTo(MemberError.NOT_FOUND);
+    }
+
+    @Test
+    @DisplayName("탈퇴한 회원이 프로필 이미지를 변경하면 INACTIVE_MEMBER 예외가 발생하고 DB는 변경되지 않는다.")
+    void changeProfileImage_inactiveMemberWithValidUrl_throwsInactiveMemberWithoutUpdatingDb() {
+        // given
+        Long memberId = insertMember("withdrawn@example.com", "탈퇴유저");
+        jdbcTemplate.update(
+                "UPDATE member SET status = 'INACTIVE', deleted_at = NOW() WHERE member_id = ?",
+                memberId
+        );
+        String newImageUrl = validImageUrl("jpg");
+
+        // when & then
+        assertThatThrownBy(() -> memberService.changeProfileImage(memberId, newImageUrl))
+                .isInstanceOf(CoreException.class)
+                .extracting(e -> ((CoreException) e).getErrorCode())
+                .isEqualTo(MemberError.INACTIVE_MEMBER);
+
+        String savedUrl = jdbcTemplate.queryForObject(
+                "SELECT profile_image_url FROM member WHERE member_id = ?",
+                String.class,
+                memberId
+        );
+        assertThat(savedUrl).isEqualTo("/images/default-profile.png");
+    }
+
+    @Test
+    @DisplayName("탈퇴한 회원이 프로필 이미지를 null로 초기화하려 하면 INACTIVE_MEMBER 예외가 발생하고 DB는 변경되지 않는다.")
+    void changeProfileImage_inactiveMemberWithNull_throwsInactiveMemberWithoutUpdatingDb() {
+        // given
+        Long memberId = insertMember("withdrawn@example.com", "탈퇴유저");
+        String existingUrl = validImageUrl("png");
+        jdbcTemplate.update(
+                "UPDATE member SET profile_image_url = ?, status = 'INACTIVE', deleted_at = NOW() WHERE member_id = ?",
+                existingUrl, memberId
+        );
+
+        // when & then
+        assertThatThrownBy(() -> memberService.changeProfileImage(memberId, null))
+                .isInstanceOf(CoreException.class)
+                .extracting(e -> ((CoreException) e).getErrorCode())
+                .isEqualTo(MemberError.INACTIVE_MEMBER);
+
+        String savedUrl = jdbcTemplate.queryForObject(
+                "SELECT profile_image_url FROM member WHERE member_id = ?",
+                String.class,
+                memberId
+        );
+        assertThat(savedUrl).isEqualTo(existingUrl);
+    }
+
+    private String validImageUrl(String extension) {
+        return storageProperties.publicUrl() + "/" + storageProperties.bucket() + "/" + UUID.randomUUID() + "." + extension;
     }
 
     private CurrentLocation insertGangnamLocation() {
