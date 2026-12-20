@@ -8,10 +8,13 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.momentseoul.momentseoul.auth.controller.dto.request.LoginRequest;
+import com.momentseoul.momentseoul.auth.controller.dto.request.TokenReissueRequest;
 import com.momentseoul.momentseoul.auth.util.JwtTokenProvider;
 import com.momentseoul.momentseoul.global.error.CommonError;
 import com.momentseoul.momentseoul.member.controller.dto.request.MemberSignUpRequest;
 import com.momentseoul.momentseoul.member.controller.dto.request.NicknameChangeRequest;
+import com.momentseoul.momentseoul.member.controller.dto.request.PasswordChangeRequest;
 import com.momentseoul.momentseoul.member.domain.Gender;
 import com.momentseoul.momentseoul.member.exception.MemberError;
 import com.momentseoul.momentseoul.support.ApiTest;
@@ -27,6 +30,7 @@ import lombok.RequiredArgsConstructor;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.core.io.ClassPathResource;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -53,6 +57,7 @@ class MemberControllerTest {
     private final JdbcTemplate jdbcTemplate;
     private final DataSource dataSource;
     private final PasswordEncoder passwordEncoder;
+    private final StringRedisTemplate redisTemplate;
     private final ObjectMapper objectMapper;
 
     @Test
@@ -929,6 +934,271 @@ class MemberControllerTest {
                 .andExpect(jsonPath("$.paths['/api/v1/members/me/nickname'].patch.responses['404'].content['application/json'].examples['M_008'].value.error.code").value(MemberError.NOT_FOUND.getCode()));
     }
 
+    @Test
+    @DisplayName("로그인한 회원이 비밀번호를 변경하면 200 OK를 반환하고 DB 비밀번호 갱신, Refresh Token 삭제, Access Token 블랙리스트 등록이 반영된다.")
+    void changePassword_validRequest_returns200AndUpdatesPasswordAndInvalidatesTokens() throws Exception {
+        // given
+        Long memberId = insertMemberWithRawPassword("user@example.com", "모먼트서울", "currentPass123");
+        JsonNode tokens = login("user@example.com", "currentPass123");
+        String accessToken = tokens.get("accessToken").asString();
+        String jti = jwtTokenProvider.decodeAccessToken(accessToken).getId();
+        String body = toJson(new PasswordChangeRequest("currentPass123", "newPassword123"));
+
+        // when
+        mockMvc.perform(patch("/api/v1/members/me/password")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.result").value("SUCCESS"))
+                .andExpect(jsonPath("$.error").doesNotExist());
+
+        // then
+        String savedPassword = jdbcTemplate.queryForObject(
+                "SELECT password FROM member WHERE member_id = ?",
+                String.class,
+                memberId
+        );
+        assertThat(passwordEncoder.matches("newPassword123", savedPassword)).isTrue();
+        assertThat(passwordEncoder.matches("currentPass123", savedPassword)).isFalse();
+        assertThat(redisTemplate.hasKey("refresh-token:" + memberId)).isFalse();
+        assertThat(redisTemplate.hasKey("access-token:blacklist:" + jti)).isTrue();
+    }
+
+    @Test
+    @DisplayName("비밀번호를 변경한 뒤 기존 Access Token으로 다시 요청하면 401 상태와 UNAUTHORIZED 에러를 반환한다.")
+    void changePassword_afterChange_oldAccessTokenIsRejectedWith401() throws Exception {
+        // given
+        insertMemberWithRawPassword("user@example.com", "모먼트서울", "currentPass123");
+        String accessToken = login("user@example.com", "currentPass123").get("accessToken").asString();
+        mockMvc.perform(patch("/api/v1/members/me/password")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(toJson(new PasswordChangeRequest("currentPass123", "newPassword123"))))
+                .andExpect(status().isOk());
+
+        // when & then
+        mockMvc.perform(patch("/api/v1/members/me/password")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(toJson(new PasswordChangeRequest("newPassword123", "anotherPass123"))))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.result").value("ERROR"))
+                .andExpect(jsonPath("$.error.code").value(CommonError.UNAUTHORIZED.getCode()));
+    }
+
+    @Test
+    @DisplayName("비밀번호를 변경한 뒤 기존 Refresh Token으로 토큰 재발급을 요청하면 401 상태와 UNAUTHORIZED 에러를 반환한다.")
+    void changePassword_afterChange_oldRefreshTokenIsRejectedWith401() throws Exception {
+        // given
+        insertMemberWithRawPassword("user@example.com", "모먼트서울", "currentPass123");
+        JsonNode tokens = login("user@example.com", "currentPass123");
+        String accessToken = tokens.get("accessToken").asString();
+        String refreshToken = tokens.get("refreshToken").asString();
+        mockMvc.perform(patch("/api/v1/members/me/password")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(toJson(new PasswordChangeRequest("currentPass123", "newPassword123"))))
+                .andExpect(status().isOk());
+
+        // when & then
+        mockMvc.perform(post("/api/v1/auth/reissue")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(toJson(new TokenReissueRequest(refreshToken))))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.result").value("ERROR"))
+                .andExpect(jsonPath("$.error.code").value(CommonError.UNAUTHORIZED.getCode()));
+    }
+
+    @Test
+    @DisplayName("비밀번호를 변경한 뒤 새 비밀번호로 로그인하면 200 OK와 새 토큰을 발급받는다.")
+    void changePassword_afterChange_canLoginWithNewPassword() throws Exception {
+        // given
+        insertMemberWithRawPassword("user@example.com", "모먼트서울", "currentPass123");
+        String accessToken = login("user@example.com", "currentPass123").get("accessToken").asString();
+        mockMvc.perform(patch("/api/v1/members/me/password")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(toJson(new PasswordChangeRequest("currentPass123", "newPassword123"))))
+                .andExpect(status().isOk());
+
+        // when & then
+        mockMvc.perform(post("/api/v1/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(toJson(new LoginRequest("user@example.com", "newPassword123"))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.result").value("SUCCESS"))
+                .andExpect(jsonPath("$.data.accessToken").isNotEmpty())
+                .andExpect(jsonPath("$.data.refreshToken").isNotEmpty());
+    }
+
+    @Test
+    @DisplayName("현재 비밀번호가 일치하지 않으면 400 상태와 PASSWORD_MISMATCH 에러를 반환하고 기존 토큰이 유지된다.")
+    void changePassword_wrongCurrentPassword_returns400PasswordMismatch() throws Exception {
+        // given
+        Long memberId = insertMemberWithRawPassword("user@example.com", "모먼트서울", "currentPass123");
+        JsonNode tokens = login("user@example.com", "currentPass123");
+        String accessToken = tokens.get("accessToken").asString();
+        String refreshToken = tokens.get("refreshToken").asString();
+        String jti = jwtTokenProvider.decodeAccessToken(accessToken).getId();
+
+        // when & then
+        mockMvc.perform(patch("/api/v1/members/me/password")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(toJson(new PasswordChangeRequest("wrongPassword", "newPassword123"))))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.result").value("ERROR"))
+                .andExpect(jsonPath("$.error.code").value(MemberError.PASSWORD_MISMATCH.getCode()))
+                .andExpect(jsonPath("$.error.message").value(MemberError.PASSWORD_MISMATCH.getMessage()));
+
+        assertThat(redisTemplate.opsForValue().get("refresh-token:" + memberId)).isEqualTo(refreshToken);
+        assertThat(redisTemplate.hasKey("access-token:blacklist:" + jti)).isFalse();
+    }
+
+    @Test
+    @DisplayName("새 비밀번호가 8자 미만이면 400 상태와 INVALID_PASSWORD 에러를 반환한다.")
+    void changePassword_shortNewPassword_returns400InvalidPassword() throws Exception {
+        // given
+        insertMemberWithRawPassword("user@example.com", "모먼트서울", "currentPass123");
+        String accessToken = login("user@example.com", "currentPass123").get("accessToken").asString();
+
+        // when & then
+        mockMvc.perform(patch("/api/v1/members/me/password")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(toJson(new PasswordChangeRequest("currentPass123", "1234567"))))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.result").value("ERROR"))
+                .andExpect(jsonPath("$.error.code").value(MemberError.INVALID_PASSWORD.getCode()));
+    }
+
+    @Test
+    @DisplayName("새 비밀번호가 현재 비밀번호와 같으면 400 상태와 SAME_AS_CURRENT_PASSWORD 에러를 반환한다.")
+    void changePassword_sameAsCurrentPassword_returns400SameAsCurrentPassword() throws Exception {
+        // given
+        insertMemberWithRawPassword("user@example.com", "모먼트서울", "currentPass123");
+        String accessToken = login("user@example.com", "currentPass123").get("accessToken").asString();
+
+        // when & then
+        mockMvc.perform(patch("/api/v1/members/me/password")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(toJson(new PasswordChangeRequest("currentPass123", "currentPass123"))))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.result").value("ERROR"))
+                .andExpect(jsonPath("$.error.code").value(MemberError.SAME_AS_CURRENT_PASSWORD.getCode()));
+    }
+
+    @Test
+    @DisplayName("탈퇴한 회원이 비밀번호 변경을 요청하면 400 상태와 INACTIVE_MEMBER 에러를 반환한다.")
+    void changePassword_inactiveMember_returns400InactiveMember() throws Exception {
+        // given
+        Long memberId = insertMemberWithRawPassword("user@example.com", "모먼트서울", "currentPass123");
+        String accessToken = jwtTokenProvider.issueAccessToken(memberId);
+        jdbcTemplate.update(
+                "UPDATE member SET status = 'INACTIVE', deleted_at = NOW() WHERE member_id = ?",
+                memberId
+        );
+
+        // when & then
+        mockMvc.perform(patch("/api/v1/members/me/password")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(toJson(new PasswordChangeRequest("currentPass123", "newPassword123"))))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.result").value("ERROR"))
+                .andExpect(jsonPath("$.error.code").value(MemberError.INACTIVE_MEMBER.getCode()));
+    }
+
+    @Test
+    @DisplayName("존재하지 않는 회원의 토큰으로 비밀번호 변경을 요청하면 404 상태와 NOT_FOUND 에러를 반환한다.")
+    void changePassword_nonExistingMember_returns404NotFound() throws Exception {
+        // given
+        String accessToken = jwtTokenProvider.issueAccessToken(999L);
+
+        // when & then
+        mockMvc.perform(patch("/api/v1/members/me/password")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(toJson(new PasswordChangeRequest("currentPass123", "newPassword123"))))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.result").value("ERROR"))
+                .andExpect(jsonPath("$.error.code").value(MemberError.NOT_FOUND.getCode()));
+    }
+
+    @Test
+    @DisplayName("요청 본문 없이 비밀번호 변경을 요청하면 400 상태와 INVALID_REQUEST 에러를 반환한다.")
+    void changePassword_missingBody_returns400InvalidRequest() throws Exception {
+        // given
+        Long memberId = insertMemberWithRawPassword("user@example.com", "모먼트서울", "currentPass123");
+        String accessToken = jwtTokenProvider.issueAccessToken(memberId);
+
+        // when & then
+        mockMvc.perform(patch("/api/v1/members/me/password")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
+                        .contentType(MediaType.APPLICATION_JSON))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.result").value("ERROR"))
+                .andExpect(jsonPath("$.error.code").value(CommonError.INVALID_REQUEST.getCode()));
+    }
+
+    @Test
+    @DisplayName("Access Token 없이 비밀번호 변경을 요청하면 401 상태와 UNAUTHORIZED 에러를 반환한다.")
+    void changePassword_withoutToken_returns401Unauthorized() throws Exception {
+        // given & when & then
+        mockMvc.perform(patch("/api/v1/members/me/password")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(toJson(new PasswordChangeRequest("currentPass123", "newPassword123"))))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.result").value("ERROR"))
+                .andExpect(jsonPath("$.error.code").value(CommonError.UNAUTHORIZED.getCode()));
+    }
+
+    @Test
+    @DisplayName("Refresh Token을 Bearer 헤더에 담아 비밀번호 변경을 요청하면 401 상태를 반환하고 비밀번호와 Refresh Token은 유지된다.")
+    void changePassword_refreshTokenInBearerHeader_returns401Unauthorized() throws Exception {
+        // given
+        Long memberId = insertMemberWithRawPassword("user@example.com", "모먼트서울", "currentPass123");
+        String refreshToken = login("user@example.com", "currentPass123").get("refreshToken").asString();
+
+        // when & then
+        mockMvc.perform(patch("/api/v1/members/me/password")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + refreshToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(toJson(new PasswordChangeRequest("currentPass123", "newPassword123"))))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.result").value("ERROR"))
+                .andExpect(jsonPath("$.error.code").value(CommonError.UNAUTHORIZED.getCode()));
+
+        String savedPassword = jdbcTemplate.queryForObject(
+                "SELECT password FROM member WHERE member_id = ?",
+                String.class,
+                memberId
+        );
+        assertThat(passwordEncoder.matches("currentPass123", savedPassword)).isTrue();
+        assertThat(redisTemplate.opsForValue().get("refresh-token:" + memberId)).isEqualTo(refreshToken);
+    }
+
+    @Test
+    @DisplayName("OpenAPI 명세(/v3/api-docs)에 비밀번호 변경 API가 Members 태그와 에러 예시로 문서화된다.")
+    void apiDocs_includesChangePasswordEndpoint() throws Exception {
+        // given & when & then
+        mockMvc.perform(get("/v3/api-docs"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.paths['/api/v1/members/me/password'].patch.tags[0]").value("Members"))
+                .andExpect(jsonPath("$.paths['/api/v1/members/me/password'].patch.summary").value("비밀번호 변경"))
+                .andExpect(jsonPath("$.paths['/api/v1/members/me/password'].patch.security").doesNotExist())
+                .andExpect(jsonPath("$.paths['/api/v1/members/me/password'].patch.responses['200'].content['application/json']").exists())
+                .andExpect(jsonPath("$.paths['/api/v1/members/me/password'].patch.responses['400'].content['application/json'].examples['M_005'].value.error.code").value(MemberError.INVALID_PASSWORD.getCode()))
+                .andExpect(jsonPath("$.paths['/api/v1/members/me/password'].patch.responses['400'].content['application/json'].examples['M_006'].value.error.code").value(MemberError.SAME_AS_CURRENT_PASSWORD.getCode()))
+                .andExpect(jsonPath("$.paths['/api/v1/members/me/password'].patch.responses['400'].content['application/json'].examples['M_007'].value.error.code").value(MemberError.PASSWORD_MISMATCH.getCode()))
+                .andExpect(jsonPath("$.paths['/api/v1/members/me/password'].patch.responses['400'].content['application/json'].examples['M_009'].value.error.code").value(MemberError.INACTIVE_MEMBER.getCode()))
+                .andExpect(jsonPath("$.paths['/api/v1/members/me/password'].patch.responses['400'].content['application/json'].examples['G_002'].value.error.code").value(CommonError.INVALID_REQUEST.getCode()))
+                .andExpect(jsonPath("$.paths['/api/v1/members/me/password'].patch.responses['401'].content['application/json'].examples['G_004'].value.error.code").value(CommonError.UNAUTHORIZED.getCode()))
+                .andExpect(jsonPath("$.paths['/api/v1/members/me/password'].patch.responses['404'].content['application/json'].examples['M_008'].value.error.code").value(MemberError.NOT_FOUND.getCode()));
+    }
+
     private String toJson(Object value) {
         return objectMapper.writeValueAsString(value);
     }
@@ -945,10 +1215,32 @@ class MemberControllerTest {
         return jdbcTemplate.queryForObject("SELECT zone_id FROM zone WHERE zone_name = ?", Long.class, zoneName);
     }
 
+    private JsonNode login(String email, String rawPassword) throws Exception {
+        MvcResult result = mockMvc.perform(post("/api/v1/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(toJson(new LoginRequest(email, rawPassword))))
+                .andExpect(status().isOk())
+                .andReturn();
+        return readJson(result).get("data");
+    }
+
     private Long insertMember(String email, String nickname) {
         return insertMember(
                 email,
                 nickname,
+                "/images/default-profile.png",
+                LocalDate.of(1998, 5, 10),
+                Gender.MALE,
+                null,
+                "ACTIVE"
+        );
+    }
+
+    private Long insertMemberWithRawPassword(String email, String nickname, String rawPassword) {
+        return insertMemberWithEncodedPassword(
+                email,
+                nickname,
+                passwordEncoder.encode(rawPassword),
                 "/images/default-profile.png",
                 LocalDate.of(1998, 5, 10),
                 Gender.MALE,
@@ -966,6 +1258,28 @@ class MemberControllerTest {
             Long zoneId,
             String status
     ) {
+        return insertMemberWithEncodedPassword(
+                email,
+                nickname,
+                "$2a$10$encodedPassword",
+                profileImageUrl,
+                birthDate,
+                gender,
+                zoneId,
+                status
+        );
+    }
+
+    private Long insertMemberWithEncodedPassword(
+            String email,
+            String nickname,
+            String encodedPassword,
+            String profileImageUrl,
+            LocalDate birthDate,
+            Gender gender,
+            Long zoneId,
+            String status
+    ) {
         LocalDateTime now = LocalDateTime.now();
         String sql = """
                 INSERT INTO member (email, nickname, password, profile_image_url, birth_date, gender,
@@ -977,7 +1291,7 @@ class MemberControllerTest {
             PreparedStatement ps = connection.prepareStatement(sql, Statement.RETURN_GENERATED_KEYS);
             ps.setString(1, email);
             ps.setString(2, nickname);
-            ps.setString(3, "$2a$10$encodedPassword");
+            ps.setString(3, encodedPassword);
             ps.setString(4, profileImageUrl);
             ps.setObject(5, birthDate);
             ps.setString(6, gender.name());
