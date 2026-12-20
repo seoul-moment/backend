@@ -42,4 +42,11 @@
         ORDER BY display_order
     </select>
 
+    <update id="updateStatus">
+        UPDATE post
+        SET status = #{status},
+        updated_at = #{updatedAt}
+        WHERE post_id = #{postId}
+    </update>
+
 </mapper>

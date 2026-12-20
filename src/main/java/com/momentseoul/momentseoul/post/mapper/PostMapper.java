@@ -23,4 +23,6 @@ public interface PostMapper {
     Optional<Post> findById(@Param("postId") Long postId);
 
     List<String> findImageUrlsByPostId(@Param("postId") Long postId);
+
+    int updateStatus(Post post);
 }
