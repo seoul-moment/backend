@@ -8,6 +8,7 @@ import com.momentseoul.momentseoul.post.controller.dto.request.PostUpdateRequest
 import com.momentseoul.momentseoul.post.controller.dto.response.PostAvailabilityResponse;
 import com.momentseoul.momentseoul.post.controller.dto.response.PostCreateResponse;
 import com.momentseoul.momentseoul.post.controller.dto.response.PostDetailResponse;
+import com.momentseoul.momentseoul.post.controller.dto.response.PostFeedResponse;
 import com.momentseoul.momentseoul.post.service.PostService;
 import com.momentseoul.momentseoul.zone.domain.Zone;
 import com.momentseoul.momentseoul.zone.resolver.CurrentLocation;
@@ -20,6 +21,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 @RestController
@@ -54,6 +56,17 @@ public class PostController implements PostControllerDoc {
                 request.imageUrls()
         );
         return ApiResponse.success(PostCreateResponse.of(postId));
+    }
+
+    @Override
+    @GetMapping
+    public ApiResponse<PostFeedResponse> getFeed(
+            @LoginMemberId Long memberId,
+            @CurrentZone Zone zone,
+            @RequestParam(required = false) Long cursor,
+            @RequestParam(defaultValue = "20") int size
+    ) {
+        return ApiResponse.success(postService.getFeed(memberId, zone.getZoneId(), cursor, size));
     }
 
     @Override

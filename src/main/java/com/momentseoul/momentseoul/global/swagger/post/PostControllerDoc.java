@@ -9,6 +9,7 @@ import com.momentseoul.momentseoul.post.controller.dto.request.PostUpdateRequest
 import com.momentseoul.momentseoul.post.controller.dto.response.PostAvailabilityResponse;
 import com.momentseoul.momentseoul.post.controller.dto.response.PostCreateResponse;
 import com.momentseoul.momentseoul.post.controller.dto.response.PostDetailResponse;
+import com.momentseoul.momentseoul.post.controller.dto.response.PostFeedResponse;
 import com.momentseoul.momentseoul.post.exception.PostError;
 import com.momentseoul.momentseoul.zone.domain.Zone;
 import com.momentseoul.momentseoul.zone.exception.ZoneError;
@@ -67,6 +68,31 @@ public interface PostControllerDoc {
             @Parameter(hidden = true) Long memberId,
             @Parameter(hidden = true) CurrentLocation location,
             PostCreateRequest request
+    );
+
+    @Operation(
+            summary = "피드 목록 조회",
+            description = "현재 위치 Zone의 게시글을 최신순으로 조회합니다. 첫 페이지는 cursor 없이 요청하고, "
+                    + "다음 페이지는 응답의 nextCursor를 cursor로 전달합니다. hasNext가 false면 마지막 페이지입니다. "
+                    + "삭제된 게시글은 제외되며 작성 위치 좌표는 반환하지 않습니다."
+    )
+    @Parameters({
+            @Parameter(in = ParameterIn.HEADER, name = "X-Latitude", required = true,
+                    description = "현재 위치 위도", example = "37.4979", schema = @Schema(type = "number")),
+            @Parameter(in = ParameterIn.HEADER, name = "X-Longitude", required = true,
+                    description = "현재 위치 경도", example = "127.0276", schema = @Schema(type = "number"))
+    })
+    @ApiResponse(responseCode = "200", description = "피드 목록 조회 성공")
+    @ApiErrorCodes(
+            member = {MemberError.NOT_FOUND},
+            zone = {ZoneError.MISSING_LOCATION_HEADER, ZoneError.INVALID_COORDINATE, ZoneError.OUT_OF_SERVICE_AREA},
+            common = {CommonError.UNAUTHORIZED, CommonError.INVALID_REQUEST}
+    )
+    com.momentseoul.momentseoul.global.response.ApiResponse<PostFeedResponse> getFeed(
+            @Parameter(hidden = true) Long memberId,
+            @Parameter(hidden = true) Zone zone,
+            @Parameter(description = "이전 페이지 마지막 게시글 ID (첫 페이지는 생략)", example = "120") Long cursor,
+            @Parameter(description = "조회할 게시글 수 (1~50, 기본 20)", example = "20") int size
     );
 
     @Operation(
