@@ -1039,6 +1039,152 @@ class MemberServiceTest {
         assertThat(savedUrl).isEqualTo(existingUrl);
     }
 
+    @Test
+    @DisplayName("올바른 비밀번호로 회원 탈퇴하면 회원이 익명화·비활성화되고 본인 좋아요 삭제와 토큰 무효화가 반영된다.")
+    void withdraw_validPassword_softDeletesMemberDeletesLikesAndInvalidatesTokens() {
+        // given
+        Long zoneId = insertGangnamZone();
+        Long memberId = insertMemberWithRawPassword("withdraw@example.com", "탈퇴예정", "password1234");
+        Long otherMemberId = insertMemberWithRawPassword("other@example.com", "다른유저", "password1234");
+        Long ownPostId = insertPost(memberId, zoneId);
+        Long otherPostId = insertPost(otherMemberId, zoneId);
+        insertPostLike(ownPostId, memberId);
+        insertPostLike(otherPostId, memberId);
+        insertPostLike(ownPostId, otherMemberId);
+
+        String jti = "withdraw-access-jti";
+        redisTemplate.opsForValue().set("refresh-token:" + memberId, "stored-refresh-token", Duration.ofDays(14));
+
+        // when
+        memberService.withdraw(memberId, "password1234", jti, Duration.ofMinutes(20));
+
+        // then
+        Map<String, Object> memberRow = jdbcTemplate.queryForMap(
+                "SELECT email, nickname, status, deleted_at FROM member WHERE member_id = ?",
+                memberId
+        );
+        assertThat(memberRow.get("email")).isEqualTo("withdrawn_" + memberId);
+        assertThat(memberRow.get("nickname")).isEqualTo("withdrawn_" + memberId);
+        assertThat(memberRow.get("status")).isEqualTo("INACTIVE");
+        assertThat(memberRow.get("deleted_at")).isNotNull();
+
+        Long memberLikeCount = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM post_like WHERE member_id = ?", Long.class, memberId
+        );
+        Long otherMemberLikeCount = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM post_like WHERE member_id = ?", Long.class, otherMemberId
+        );
+        String ownPostStatus = jdbcTemplate.queryForObject(
+                "SELECT status FROM post WHERE post_id = ?", String.class, ownPostId
+        );
+        assertThat(memberLikeCount).isZero();
+        assertThat(otherMemberLikeCount).isEqualTo(1L);
+        assertThat(ownPostStatus).isEqualTo("ACTIVE");
+
+        assertThat(redisTemplate.hasKey("refresh-token:" + memberId)).isFalse();
+        assertThat(redisTemplate.hasKey("access-token:blacklist:" + jti)).isTrue();
+    }
+
+    @Test
+    @DisplayName("비밀번호가 일치하지 않으면 PASSWORD_MISMATCH 예외가 발생하고 회원 상태·좋아요·토큰이 유지된다.")
+    void withdraw_wrongPassword_throwsPasswordMismatchAndPreservesState() {
+        // given
+        Long zoneId = insertGangnamZone();
+        Long memberId = insertMemberWithRawPassword("keep@example.com", "유지유저", "password1234");
+        Long postId = insertPost(memberId, zoneId);
+        insertPostLike(postId, memberId);
+        String jti = "keep-access-jti";
+        redisTemplate.opsForValue().set("refresh-token:" + memberId, "stored-refresh-token", Duration.ofDays(14));
+
+        // when & then
+        assertThatThrownBy(() -> memberService.withdraw(memberId, "wrongPassword", jti, Duration.ofMinutes(20)))
+                .isInstanceOf(CoreException.class)
+                .extracting(e -> ((CoreException) e).getErrorCode())
+                .isEqualTo(MemberError.PASSWORD_MISMATCH);
+
+        Map<String, Object> memberRow = jdbcTemplate.queryForMap(
+                "SELECT email, nickname, status, deleted_at FROM member WHERE member_id = ?",
+                memberId
+        );
+        assertThat(memberRow.get("email")).isEqualTo("keep@example.com");
+        assertThat(memberRow.get("nickname")).isEqualTo("유지유저");
+        assertThat(memberRow.get("status")).isEqualTo("ACTIVE");
+        assertThat(memberRow.get("deleted_at")).isNull();
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM post_like WHERE member_id = ?", Long.class, memberId
+        )).isEqualTo(1L);
+        assertThat(redisTemplate.opsForValue().get("refresh-token:" + memberId)).isEqualTo("stored-refresh-token");
+        assertThat(redisTemplate.hasKey("access-token:blacklist:" + jti)).isFalse();
+    }
+
+    @ParameterizedTest
+    @NullAndEmptySource
+    @ValueSource(strings = {"   "})
+    @DisplayName("탈퇴 요청 비밀번호가 null이거나 공백이면 PASSWORD_MISMATCH 예외가 발생한다.")
+    void withdraw_nullOrBlankPassword_throwsPasswordMismatch(String blankPassword) {
+        // given
+        Long memberId = insertMemberWithRawPassword("blank@example.com", "공백비번", "password1234");
+
+        // when & then
+        assertThatThrownBy(() -> memberService.withdraw(memberId, blankPassword, "jti-blank", Duration.ofMinutes(10)))
+                .isInstanceOf(CoreException.class)
+                .extracting(e -> ((CoreException) e).getErrorCode())
+                .isEqualTo(MemberError.PASSWORD_MISMATCH);
+    }
+
+    @Test
+    @DisplayName("존재하지 않는 회원이 탈퇴를 시도하면 NOT_FOUND 예외가 발생한다.")
+    void withdraw_nonExistingMember_throwsNotFound() {
+        // given & when & then
+        assertThatThrownBy(() -> memberService.withdraw(999999L, "password1234", "jti-missing", Duration.ofMinutes(10)))
+                .isInstanceOf(CoreException.class)
+                .extracting(e -> ((CoreException) e).getErrorCode())
+                .isEqualTo(MemberError.NOT_FOUND);
+    }
+
+    @Test
+    @DisplayName("이미 탈퇴한 회원이 다시 탈퇴를 시도하면 INACTIVE_MEMBER 예외가 발생한다.")
+    void withdraw_alreadyInactiveMember_throwsInactiveMember() {
+        // given
+        Long memberId = insertMemberWithRawPassword("inactive@example.com", "이미탈퇴", "password1234");
+        memberService.withdraw(memberId, "password1234", "jti-first", Duration.ofMinutes(10));
+
+        // when & then
+        assertThatThrownBy(() -> memberService.withdraw(memberId, "password1234", "jti-second", Duration.ofMinutes(10)))
+                .isInstanceOf(CoreException.class)
+                .extracting(e -> ((CoreException) e).getErrorCode())
+                .isEqualTo(MemberError.INACTIVE_MEMBER);
+    }
+
+    @Test
+    @DisplayName("회원 탈퇴 후 동일한 이메일과 닉네임으로 다시 회원가입할 수 있다.")
+    void withdraw_thenSignUpWithOriginalEmailAndNickname_succeeds() {
+        // given
+        Long withdrawnMemberId = insertMemberWithRawPassword("rejoin@example.com", "재가입유저", "password1234");
+        memberService.withdraw(withdrawnMemberId, "password1234", "jti-rejoin", Duration.ofMinutes(10));
+
+        // when
+        Long newMemberId = memberService.signUp(
+                "rejoin@example.com",
+                "재가입유저",
+                "newPassword1234",
+                LocalDate.of(1999, 8, 20),
+                Gender.FEMALE,
+                null,
+                CurrentLocation.empty()
+        );
+
+        // then
+        assertThat(newMemberId).isNotEqualTo(withdrawnMemberId);
+        Map<String, Object> newMemberRow = jdbcTemplate.queryForMap(
+                "SELECT email, nickname, status FROM member WHERE member_id = ?",
+                newMemberId
+        );
+        assertThat(newMemberRow.get("email")).isEqualTo("rejoin@example.com");
+        assertThat(newMemberRow.get("nickname")).isEqualTo("재가입유저");
+        assertThat(newMemberRow.get("status")).isEqualTo("ACTIVE");
+    }
+
     private String validImageUrl(String extension) {
         return storageProperties.publicUrl() + "/" + storageProperties.bucket() + "/" + UUID.randomUUID() + "." + extension;
     }
@@ -1153,5 +1299,31 @@ class MemberServiceTest {
             return ps;
         }, keyHolder);
         return keyHolder.getKey().longValue();
+    }
+
+    private Long insertPost(Long writerId, Long zoneId) {
+        LocalDateTime now = LocalDateTime.now();
+        String sql = """
+                INSERT INTO post (member_id, resident_type, zone_id, content, latitude, longitude,
+                                  status, created_at, updated_at)
+                VALUES (?, 'RESIDENT', ?, '게시글 본문', 37.4981, 127.0285, 'ACTIVE', ?, ?)
+                """;
+        KeyHolder keyHolder = new GeneratedKeyHolder();
+        jdbcTemplate.update(connection -> {
+            PreparedStatement ps = connection.prepareStatement(sql, Statement.RETURN_GENERATED_KEYS);
+            ps.setLong(1, writerId);
+            ps.setLong(2, zoneId);
+            ps.setObject(3, now);
+            ps.setObject(4, now);
+            return ps;
+        }, keyHolder);
+        return keyHolder.getKey().longValue();
+    }
+
+    private void insertPostLike(Long postId, Long memberId) {
+        jdbcTemplate.update(
+                "INSERT INTO post_like (post_id, member_id, created_at) VALUES (?, ?, ?)",
+                postId, memberId, LocalDateTime.now()
+        );
     }
 }

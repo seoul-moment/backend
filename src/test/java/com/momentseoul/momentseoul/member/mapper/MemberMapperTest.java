@@ -406,6 +406,65 @@ class MemberMapperTest {
         assertThat(updatedRows).isZero();
     }
 
+    @Test
+    @DisplayName("활성 회원의 탈퇴 정보를 업데이트하면 1을 반환하고 익명화 정보·상태·탈퇴 일시가 DB에 반영된다.")
+    void updateWithdrawal_activeMember_updatesAnonymizedFieldsAndStatus() {
+        // given
+        Long memberId = insertMember("active@example.com", "활성유저", "ACTIVE");
+        Member member = memberMapper.findById(memberId).orElseThrow();
+        member.withdraw();
+
+        // when
+        int updated = memberMapper.updateWithdrawal(member);
+
+        // then
+        assertThat(updated).isEqualTo(1);
+        Member reloaded = memberMapper.findById(memberId).orElseThrow();
+        assertThat(reloaded.getEmail()).isEqualTo("withdrawn_" + memberId);
+        assertThat(reloaded.getNickname()).isEqualTo("withdrawn_" + memberId);
+        assertThat(reloaded.getStatus()).isEqualTo(MemberStatus.INACTIVE);
+        assertThat(reloaded.getDeletedAt()).isNotNull();
+    }
+
+    @Test
+    @DisplayName("이미 비활성(INACTIVE)인 회원의 탈퇴 업데이트를 시도하면 0을 반환하고 기존 값이 유지된다.")
+    void updateWithdrawal_alreadyInactiveMember_returnsZeroAndKeepsExistingValues() {
+        // given
+        Long memberId = insertMember("inactive@example.com", "탈퇴유저", "INACTIVE");
+        Member withdrawalCandidate = Member.create(
+                "temp@example.com", "임시유저", "$2a$10$encodedPassword", LocalDate.of(1998, 5, 10), Gender.MALE, null
+        );
+        ReflectionTestUtils.setField(withdrawalCandidate, "memberId", memberId);
+        withdrawalCandidate.withdraw();
+
+        // when
+        int updated = memberMapper.updateWithdrawal(withdrawalCandidate);
+
+        // then
+        assertThat(updated).isZero();
+        Member reloaded = memberMapper.findById(memberId).orElseThrow();
+        assertThat(reloaded.getEmail()).isEqualTo("inactive@example.com");
+        assertThat(reloaded.getNickname()).isEqualTo("탈퇴유저");
+        assertThat(reloaded.getStatus()).isEqualTo(MemberStatus.INACTIVE);
+    }
+
+    @Test
+    @DisplayName("존재하지 않는 회원 ID로 탈퇴 업데이트를 시도하면 0을 반환한다.")
+    void updateWithdrawal_nonExistingMember_returnsZero() {
+        // given
+        Member nonExisting = Member.create(
+                "ghost@example.com", "없는유저", "$2a$10$encodedPassword", LocalDate.of(1998, 5, 10), Gender.MALE, null
+        );
+        ReflectionTestUtils.setField(nonExisting, "memberId", 999999L);
+        nonExisting.withdraw();
+
+        // when
+        int updated = memberMapper.updateWithdrawal(nonExisting);
+
+        // then
+        assertThat(updated).isZero();
+    }
+
     private Long insertMember(String email, String nickname, String status) {
         LocalDateTime now = LocalDateTime.now();
         String sql = """
