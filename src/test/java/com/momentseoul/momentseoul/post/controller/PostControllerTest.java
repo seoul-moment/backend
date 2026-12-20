@@ -314,6 +314,212 @@ class PostControllerTest {
                 .andExpect(jsonPath("$.error.code").value(CommonError.UNAUTHORIZED.getCode()));
     }
 
+    // ===================== GET /api/v1/posts =====================
+
+    @Test
+    @DisplayName("피드를 조회하면 200 OK와 현재 Zone 게시글 목록을 반환하고 작성 좌표는 응답에 포함하지 않는다.")
+    void getFeed_sameZone_returnsPostsWithoutCoordinates() throws Exception {
+        // given
+        Long postId = insertPost(memberId, gangnamZoneId, LocalDateTime.now().minusHours(1));
+        String imageUrl = validImageUrl("jpg");
+        insertImage(postId, imageUrl, 0);
+        insertComment(postId);
+
+        // when & then
+        mockMvc.perform(get("/api/v1/posts")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
+                        .header("X-Latitude", GANGNAM_LAT)
+                        .header("X-Longitude", GANGNAM_LNG))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.result").value("SUCCESS"))
+                .andExpect(jsonPath("$.data.posts.length()").value(1))
+                .andExpect(jsonPath("$.data.posts[0].postId").value(postId))
+                .andExpect(jsonPath("$.data.posts[0].authorNickname").value("member1"))
+                .andExpect(jsonPath("$.data.posts[0].authorProfileImageUrl").value("/images/default-profile.png"))
+                .andExpect(jsonPath("$.data.posts[0].residentType").value("RESIDENT"))
+                .andExpect(jsonPath("$.data.posts[0].content").value("게시글 본문"))
+                .andExpect(jsonPath("$.data.posts[0].thumbnailUrl").value(imageUrl))
+                .andExpect(jsonPath("$.data.posts[0].imageCount").value(1))
+                .andExpect(jsonPath("$.data.posts[0].likeCount").value(0))
+                .andExpect(jsonPath("$.data.posts[0].liked").value(false))
+                .andExpect(jsonPath("$.data.posts[0].commentCount").value(1))
+                .andExpect(jsonPath("$.data.posts[0].latitude").doesNotExist())
+                .andExpect(jsonPath("$.data.posts[0].longitude").doesNotExist())
+                .andExpect(jsonPath("$.data.hasNext").value(false))
+                .andExpect(jsonPath("$.data.nextCursor").value(nullValue()));
+    }
+
+    @Test
+    @DisplayName("피드 게시글 작성 시각을 +09:00 오프셋 형식으로 반환한다.")
+    void getFeed_returnsCreatedAtWithKstOffset() throws Exception {
+        // given
+        LocalDateTime createdAt = LocalDateTime.now().truncatedTo(ChronoUnit.SECONDS).minusHours(1);
+        insertPost(memberId, gangnamZoneId, createdAt);
+
+        // when
+        MvcResult result = mockMvc.perform(get("/api/v1/posts")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
+                        .header("X-Latitude", GANGNAM_LAT)
+                        .header("X-Longitude", GANGNAM_LNG))
+                .andExpect(status().isOk())
+                .andReturn();
+
+        // then
+        String responseCreatedAt = readJson(result).path("data").path("posts").path(0).path("createdAt").asString();
+        assertThat(responseCreatedAt).endsWith("+09:00");
+        assertThat(OffsetDateTime.parse(responseCreatedAt)).isEqualTo(toKst(createdAt));
+    }
+
+    @Test
+    @DisplayName("size를 생략하면 기본 20개까지 반환하고 남은 게시글이 있으면 hasNext=true와 nextCursor를 반환한다.")
+    void getFeed_withoutSize_returnsDefault20PostsAndNextCursor() throws Exception {
+        // given
+        LocalDateTime base = LocalDateTime.now().minusDays(1);
+        Long twentiethPostId = null;
+        for (int i = 0; i < 21; i++) {
+            Long postId = insertPost(memberId, gangnamZoneId, base.plusMinutes(i));
+            if (i == 1) {
+                twentiethPostId = postId;
+            }
+        }
+
+        // when & then
+        mockMvc.perform(get("/api/v1/posts")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
+                        .header("X-Latitude", GANGNAM_LAT)
+                        .header("X-Longitude", GANGNAM_LNG))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.posts.length()").value(20))
+                .andExpect(jsonPath("$.data.hasNext").value(true))
+                .andExpect(jsonPath("$.data.nextCursor").value(twentiethPostId));
+    }
+
+    @Test
+    @DisplayName("cursor와 size를 전달하면 커서 이후의 게시글을 size개만큼 반환한다.")
+    void getFeed_withCursorAndSize_returnsNextPage() throws Exception {
+        // given
+        insertPost(memberId, gangnamZoneId, LocalDateTime.now().minusHours(3));
+        Long second = insertPost(memberId, gangnamZoneId, LocalDateTime.now().minusHours(2));
+        Long third = insertPost(memberId, gangnamZoneId, LocalDateTime.now().minusHours(1));
+
+        // when & then
+        mockMvc.perform(get("/api/v1/posts")
+                        .param("cursor", String.valueOf(third))
+                        .param("size", "1")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
+                        .header("X-Latitude", GANGNAM_LAT)
+                        .header("X-Longitude", GANGNAM_LNG))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.posts.length()").value(1))
+                .andExpect(jsonPath("$.data.posts[0].postId").value(second))
+                .andExpect(jsonPath("$.data.hasNext").value(true))
+                .andExpect(jsonPath("$.data.nextCursor").value(second));
+    }
+
+    @Test
+    @DisplayName("다른 Zone에서 피드를 조회하면 해당 Zone의 게시글만 반환한다.")
+    void getFeed_otherZone_returnsOnlyCurrentZonePosts() throws Exception {
+        // given
+        insertPost(memberId, gangnamZoneId, LocalDateTime.now().minusHours(1));
+
+        // when & then
+        mockMvc.perform(get("/api/v1/posts")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
+                        .header("X-Latitude", MAPO_LAT)
+                        .header("X-Longitude", MAPO_LNG))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.posts.length()").value(0))
+                .andExpect(jsonPath("$.data.hasNext").value(false));
+    }
+
+    @Test
+    @DisplayName("삭제된 게시글은 피드에 포함되지 않는다.")
+    void getFeed_deletedPost_isExcluded() throws Exception {
+        // given
+        Long postId = insertPost(memberId, gangnamZoneId, LocalDateTime.now().minusHours(1));
+        jdbcTemplate.update("UPDATE post SET status = 'DELETED' WHERE post_id = ?", postId);
+
+        // when & then
+        mockMvc.perform(get("/api/v1/posts")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
+                        .header("X-Latitude", GANGNAM_LAT)
+                        .header("X-Longitude", GANGNAM_LNG))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.posts.length()").value(0));
+    }
+
+    @Test
+    @DisplayName("피드 게시글 작성자가 탈퇴했으면 '탈퇴한 회원' 닉네임과 기본 프로필 이미지를 반환한다.")
+    void getFeed_inactiveAuthor_returnsWithdrawnNicknameAndDefaultProfileImage() throws Exception {
+        // given
+        Long authorId = insertMember("writer", gangnamZoneId);
+        jdbcTemplate.update(
+                "UPDATE member SET status = 'INACTIVE', profile_image_url = ? WHERE member_id = ?",
+                validImageUrl("png"), authorId
+        );
+        insertPost(authorId, gangnamZoneId, LocalDateTime.now().minusHours(1));
+
+        // when & then
+        mockMvc.perform(get("/api/v1/posts")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
+                        .header("X-Latitude", GANGNAM_LAT)
+                        .header("X-Longitude", GANGNAM_LNG))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.posts[0].authorNickname").value("탈퇴한 회원"))
+                .andExpect(jsonPath("$.data.posts[0].authorProfileImageUrl").value("/images/default-profile.png"));
+    }
+
+    @Test
+    @DisplayName("size가 허용 범위를 벗어나면 400 상태와 G_002 에러를 반환한다.")
+    void getFeed_sizeOutOfRange_returns400() throws Exception {
+        // when & then
+        mockMvc.perform(get("/api/v1/posts")
+                        .param("size", "51")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
+                        .header("X-Latitude", GANGNAM_LAT)
+                        .header("X-Longitude", GANGNAM_LNG))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.result").value("ERROR"))
+                .andExpect(jsonPath("$.error.code").value(CommonError.INVALID_REQUEST.getCode()));
+    }
+
+    @Test
+    @DisplayName("cursor가 숫자가 아니면 400 상태와 G_002 에러를 반환한다.")
+    void getFeed_nonNumericCursor_returns400() throws Exception {
+        // when & then
+        mockMvc.perform(get("/api/v1/posts")
+                        .param("cursor", "abc")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
+                        .header("X-Latitude", GANGNAM_LAT)
+                        .header("X-Longitude", GANGNAM_LNG))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.result").value("ERROR"))
+                .andExpect(jsonPath("$.error.code").value(CommonError.INVALID_REQUEST.getCode()));
+    }
+
+    @Test
+    @DisplayName("위치 헤더 없이 피드를 조회하면 400 상태와 Z_001 에러를 반환한다.")
+    void getFeed_missingLocationHeader_returns400() throws Exception {
+        // when & then
+        mockMvc.perform(get("/api/v1/posts")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.result").value("ERROR"))
+                .andExpect(jsonPath("$.error.code").value(ZoneError.MISSING_LOCATION_HEADER.getCode()));
+    }
+
+    @Test
+    @DisplayName("인증 토큰 없이 피드를 조회하면 401 상태와 UNAUTHORIZED 에러를 반환한다.")
+    void getFeed_unauthenticated_returns401() throws Exception {
+        // when & then
+        mockMvc.perform(get("/api/v1/posts")
+                        .header("X-Latitude", GANGNAM_LAT)
+                        .header("X-Longitude", GANGNAM_LNG))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.result").value("ERROR"))
+                .andExpect(jsonPath("$.error.code").value(CommonError.UNAUTHORIZED.getCode()));
+    }
+
     // ===================== GET /api/v1/posts/{postId} =====================
 
     @Test
