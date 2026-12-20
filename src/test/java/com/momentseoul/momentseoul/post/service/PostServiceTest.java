@@ -506,6 +506,203 @@ class PostServiceTest {
                 .isEqualTo(PostError.NOT_FOUND);
     }
 
+    // ===================== updatePost - 성공 =====================
+
+    @Test
+    @DisplayName("작성자가 같은 Zone에서 게시글을 수정하면 본문과 수정 일시가 갱신되고 이미지 목록이 요청 순서대로 교체된다.")
+    void updatePost_ownerInSameZone_updatesContentAndReplacesImages() {
+        // given
+        LocalDateTime createdAt = NOW.minusHours(1);
+        Long postId = insertPost(memberId, zoneId, "ACTIVE", createdAt);
+        insertImage(postId, validImageUrl("jpg"), 0);
+        insertImage(postId, validImageUrl("png"), 1);
+        List<String> newImageUrls = List.of(validImageUrl("webp"), validImageUrl("jpg"), validImageUrl("png"));
+
+        // when
+        postService.updatePost(memberId, zoneId, postId, "수정된 본문", newImageUrls);
+
+        // then
+        Map<String, Object> savedPost = jdbcTemplate.queryForMap(
+                "SELECT content, created_at, updated_at FROM post WHERE post_id = ?", postId);
+        assertThat(savedPost.get("content")).isEqualTo("수정된 본문");
+        assertThat(savedPost.get("created_at")).isEqualTo(createdAt);
+        assertThat((LocalDateTime) savedPost.get("updated_at")).isAfter(createdAt);
+        assertThat(findImageUrls(postId)).containsExactlyElementsOf(newImageUrls);
+    }
+
+    @Test
+    @DisplayName("게시글을 수정해도 작성 위치(좌표, Zone)와 resident_type은 변경되지 않는다.")
+    void updatePost_ownerInSameZone_keepsLocationAndResidentType() {
+        // given
+        Long postId = insertPost(memberId, zoneId, "ACTIVE", NOW.minusHours(1));
+        jdbcTemplate.update("UPDATE member SET zone_id = ? WHERE member_id = ?", otherZoneId, memberId);
+
+        // when
+        postService.updatePost(memberId, zoneId, postId, "수정된 본문", List.of());
+
+        // then
+        Map<String, Object> savedPost = jdbcTemplate.queryForMap(
+                "SELECT zone_id, latitude, longitude, resident_type, status FROM post WHERE post_id = ?", postId);
+        assertThat(savedPost.get("zone_id")).isEqualTo(zoneId);
+        assertThat(savedPost.get("latitude")).isEqualTo(LATITUDE);
+        assertThat(savedPost.get("longitude")).isEqualTo(LONGITUDE);
+        assertThat(savedPost.get("resident_type")).isEqualTo("RESIDENT");
+        assertThat(savedPost.get("status")).isEqualTo("ACTIVE");
+    }
+
+    @Test
+    @DisplayName("이미지 목록을 비워서 수정하면 기존 이미지가 모두 삭제된다.")
+    void updatePost_emptyImageUrls_removesAllImages() {
+        // given
+        Long postId = insertPost(memberId, zoneId, "ACTIVE", NOW.minusHours(1));
+        insertImage(postId, validImageUrl("jpg"), 0);
+
+        // when
+        postService.updatePost(memberId, zoneId, postId, "수정된 본문", List.of());
+
+        // then
+        assertThat(findImageUrls(postId)).isEmpty();
+    }
+
+    @Test
+    @DisplayName("이미지 목록이 null이면 빈 목록으로 간주해 기존 이미지가 모두 삭제된다.")
+    void updatePost_nullImageUrls_removesAllImages() {
+        // given
+        Long postId = insertPost(memberId, zoneId, "ACTIVE", NOW.minusHours(1));
+        insertImage(postId, validImageUrl("jpg"), 0);
+
+        // when
+        postService.updatePost(memberId, zoneId, postId, "수정된 본문", null);
+
+        // then
+        assertThat(findImageUrls(postId)).isEmpty();
+    }
+
+    @Test
+    @DisplayName("기존 이미지 URL의 순서를 바꿔 수정하면 바뀐 순서대로 저장된다.")
+    void updatePost_reorderedExistingImages_savesInNewOrder() {
+        // given
+        String first = validImageUrl("jpg");
+        String second = validImageUrl("png");
+        Long postId = insertPost(memberId, zoneId, "ACTIVE", NOW.minusHours(1));
+        insertImage(postId, first, 0);
+        insertImage(postId, second, 1);
+
+        // when
+        postService.updatePost(memberId, zoneId, postId, "게시글 본문", List.of(second, first));
+
+        // then
+        assertThat(findImageUrls(postId)).containsExactly(second, first);
+    }
+
+    // ===================== updatePost - 실패 =====================
+
+    @Test
+    @DisplayName("작성자가 아닌 회원이 게시글을 수정하면 NOT_POST_OWNER 예외가 발생하고 게시글과 이미지는 유지된다.")
+    void updatePost_notOwner_throwsNotPostOwnerAndKeepsData() {
+        // given
+        Long otherMemberId = insertMember("member2", zoneId, "ACTIVE");
+        Long postId = insertPost(memberId, zoneId, "ACTIVE", NOW.minusHours(1));
+        String imageUrl = validImageUrl("jpg");
+        insertImage(postId, imageUrl, 0);
+
+        // when & then
+        assertThatThrownBy(() -> postService.updatePost(otherMemberId, zoneId, postId, "수정된 본문", List.of()))
+                .isInstanceOf(CoreException.class)
+                .extracting(e -> ((CoreException) e).getErrorCode())
+                .isEqualTo(PostError.NOT_POST_OWNER);
+        assertThat(findPostContent(postId)).isEqualTo("게시글 본문");
+        assertThat(findImageUrls(postId)).containsExactly(imageUrl);
+    }
+
+    @Test
+    @DisplayName("다른 Zone에서 게시글을 수정하면 ZONE_MISMATCH 예외가 발생하고 게시글은 유지된다.")
+    void updatePost_otherZone_throwsZoneMismatchAndKeepsData() {
+        // given
+        Long postId = insertPost(memberId, zoneId, "ACTIVE", NOW.minusHours(1));
+
+        // when & then
+        assertThatThrownBy(() -> postService.updatePost(memberId, otherZoneId, postId, "수정된 본문", List.of()))
+                .isInstanceOf(CoreException.class)
+                .extracting(e -> ((CoreException) e).getErrorCode())
+                .isEqualTo(PostError.ZONE_MISMATCH);
+        assertThat(findPostContent(postId)).isEqualTo("게시글 본문");
+    }
+
+    @Test
+    @DisplayName("본문이 공백뿐이면 INVALID_CONTENT 예외가 발생하고 게시글은 유지된다.")
+    void updatePost_blankContent_throwsInvalidContent() {
+        // given
+        Long postId = insertPost(memberId, zoneId, "ACTIVE", NOW.minusHours(1));
+
+        // when & then
+        assertThatThrownBy(() -> postService.updatePost(memberId, zoneId, postId, "   ", List.of()))
+                .isInstanceOf(CoreException.class)
+                .extracting(e -> ((CoreException) e).getErrorCode())
+                .isEqualTo(PostError.INVALID_CONTENT);
+        assertThat(findPostContent(postId)).isEqualTo("게시글 본문");
+    }
+
+    @Test
+    @DisplayName("이미지가 6장이면 INVALID_IMAGE_COUNT 예외가 발생하고 기존 이미지는 유지된다.")
+    void updatePost_sixImages_throwsInvalidImageCount() {
+        // given
+        Long postId = insertPost(memberId, zoneId, "ACTIVE", NOW.minusHours(1));
+        String imageUrl = validImageUrl("jpg");
+        insertImage(postId, imageUrl, 0);
+        List<String> sixImages = List.of(
+                validImageUrl("jpg"), validImageUrl("jpg"), validImageUrl("jpg"),
+                validImageUrl("jpg"), validImageUrl("jpg"), validImageUrl("jpg")
+        );
+
+        // when & then
+        assertThatThrownBy(() -> postService.updatePost(memberId, zoneId, postId, "수정된 본문", sixImages))
+                .isInstanceOf(CoreException.class)
+                .extracting(e -> ((CoreException) e).getErrorCode())
+                .isEqualTo(PostError.INVALID_IMAGE_COUNT);
+        assertThat(findImageUrls(postId)).containsExactly(imageUrl);
+    }
+
+    @Test
+    @DisplayName("서비스 저장소가 아닌 외부 이미지 URL이면 INVALID_IMAGE_URL 예외가 발생하고 기존 이미지는 유지된다.")
+    void updatePost_externalImageUrl_throwsInvalidImageUrl() {
+        // given
+        Long postId = insertPost(memberId, zoneId, "ACTIVE", NOW.minusHours(1));
+        String imageUrl = validImageUrl("jpg");
+        insertImage(postId, imageUrl, 0);
+
+        // when & then
+        assertThatThrownBy(() -> postService.updatePost(
+                memberId, zoneId, postId, "수정된 본문", List.of("https://evil.example.com/a.jpg")))
+                .isInstanceOf(CoreException.class)
+                .extracting(e -> ((CoreException) e).getErrorCode())
+                .isEqualTo(ImageError.INVALID_IMAGE_URL);
+        assertThat(findImageUrls(postId)).containsExactly(imageUrl);
+    }
+
+    @Test
+    @DisplayName("삭제된 게시글을 수정하면 NOT_FOUND 예외가 발생한다.")
+    void updatePost_deletedPost_throwsNotFound() {
+        // given
+        Long postId = insertPost(memberId, zoneId, "DELETED", NOW.minusHours(1));
+
+        // when & then
+        assertThatThrownBy(() -> postService.updatePost(memberId, zoneId, postId, "수정된 본문", List.of()))
+                .isInstanceOf(CoreException.class)
+                .extracting(e -> ((CoreException) e).getErrorCode())
+                .isEqualTo(PostError.NOT_FOUND);
+    }
+
+    @Test
+    @DisplayName("존재하지 않는 게시글을 수정하면 NOT_FOUND 예외가 발생한다.")
+    void updatePost_nonExistingPost_throwsNotFound() {
+        // when & then
+        assertThatThrownBy(() -> postService.updatePost(memberId, zoneId, 999L, "수정된 본문", List.of()))
+                .isInstanceOf(CoreException.class)
+                .extracting(e -> ((CoreException) e).getErrorCode())
+                .isEqualTo(PostError.NOT_FOUND);
+    }
+
     // ===================== deletePost - 성공 =====================
 
     @Test
@@ -627,6 +824,15 @@ class PostServiceTest {
 
     private String findPostStatus(Long postId) {
         return jdbcTemplate.queryForObject("SELECT status FROM post WHERE post_id = ?", String.class, postId);
+    }
+
+    private String findPostContent(Long postId) {
+        return jdbcTemplate.queryForObject("SELECT content FROM post WHERE post_id = ?", String.class, postId);
+    }
+
+    private List<String> findImageUrls(Long postId) {
+        return jdbcTemplate.queryForList(
+                "SELECT image_url FROM post_image WHERE post_id = ? ORDER BY display_order", String.class, postId);
     }
 
     private String findCommentStatus(Long commentId) {
