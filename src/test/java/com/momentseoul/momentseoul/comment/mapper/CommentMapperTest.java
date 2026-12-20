@@ -1,5 +1,7 @@
 package com.momentseoul.momentseoul.comment.mapper;
 
+import com.momentseoul.momentseoul.comment.domain.Comment;
+import com.momentseoul.momentseoul.comment.domain.CommentStatus;
 import com.momentseoul.momentseoul.support.RepositoryTest;
 import lombok.RequiredArgsConstructor;
 import org.junit.jupiter.api.BeforeEach;
@@ -13,6 +15,8 @@ import java.sql.PreparedStatement;
 import java.sql.Statement;
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Map;
+import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -35,6 +39,94 @@ class CommentMapperTest {
         zoneId = insertZone("강남구");
         memberId = insertMember("member1");
         postId = insertPost(memberId, zoneId);
+    }
+
+    // ===================== save =====================
+
+    @Test
+    @DisplayName("원 댓글을 저장하면 생성된 댓글 ID가 채워지고 부모 댓글 없이 ACTIVE 상태로 저장된다.")
+    void save_rootComment_persistsWithGeneratedId() {
+        // given
+        Comment comment = Comment.create(postId, memberId, "여기 붕어빵 맛있어요");
+
+        // when
+        commentMapper.save(comment);
+
+        // then
+        assertThat(comment.getCommentId()).isNotNull();
+        Map<String, Object> row = jdbcTemplate.queryForMap(
+                "SELECT post_id, member_id, parent_comment_id, content, status FROM comment WHERE comment_id = ?",
+                comment.getCommentId());
+        assertThat(row.get("post_id")).isEqualTo(postId);
+        assertThat(row.get("member_id")).isEqualTo(memberId);
+        assertThat(row.get("parent_comment_id")).isNull();
+        assertThat(row.get("content")).isEqualTo("여기 붕어빵 맛있어요");
+        assertThat(row.get("status")).isEqualTo("ACTIVE");
+    }
+
+    @Test
+    @DisplayName("대댓글을 저장하면 부모 댓글 ID가 원 댓글 ID로 저장된다.")
+    void save_reply_persistsParentCommentId() {
+        // given
+        Long parentId = insertComment(postId, null, "ACTIVE");
+        Comment parent = commentMapper.findById(parentId).orElseThrow();
+        Comment reply = Comment.createReply(postId, memberId, "저도 가봤어요", parent);
+
+        // when
+        commentMapper.save(reply);
+
+        // then
+        Long savedParentId = jdbcTemplate.queryForObject(
+                "SELECT parent_comment_id FROM comment WHERE comment_id = ?", Long.class, reply.getCommentId());
+        assertThat(savedParentId).isEqualTo(parentId);
+    }
+
+    // ===================== findById =====================
+
+    @Test
+    @DisplayName("ACTIVE 댓글 ID로 조회하면 댓글 정보를 반환한다.")
+    void findById_activeComment_returnsComment() {
+        // given
+        Long parentId = insertComment(postId, null, "ACTIVE");
+        Long replyId = insertComment(postId, parentId, "ACTIVE");
+
+        // when
+        Optional<Comment> found = commentMapper.findById(replyId);
+
+        // then
+        assertThat(found).isPresent();
+        Comment comment = found.get();
+        assertThat(comment.getCommentId()).isEqualTo(replyId);
+        assertThat(comment.getPostId()).isEqualTo(postId);
+        assertThat(comment.getMemberId()).isEqualTo(memberId);
+        assertThat(comment.getParentCommentId()).isEqualTo(parentId);
+        assertThat(comment.getContent()).isEqualTo("댓글 본문");
+        assertThat(comment.getStatus()).isEqualTo(CommentStatus.ACTIVE);
+        assertThat(comment.getCreatedAt()).isEqualTo(CREATED_AT);
+        assertThat(comment.getUpdatedAt()).isEqualTo(CREATED_AT);
+    }
+
+    @Test
+    @DisplayName("삭제된 댓글 ID로 조회하면 빈 Optional을 반환한다.")
+    void findById_deletedComment_returnsEmpty() {
+        // given
+        Long deletedCommentId = insertComment(postId, null, "DELETED");
+
+        // when
+        Optional<Comment> found = commentMapper.findById(deletedCommentId);
+
+        // then
+        assertThat(found).isEmpty();
+    }
+
+    @Test
+    @DisplayName("존재하지 않는 댓글 ID로 조회하면 빈 Optional을 반환한다.")
+    void findById_notExistingComment_returnsEmpty() {
+        // when
+        Optional<Comment> found = commentMapper.findById(999L);
+
+        // then
+        assertThat(found).isEmpty();
     }
 
     // ===================== deleteAllByPostId =====================
