@@ -268,6 +268,33 @@ class MemberMapperTest {
         assertThat(saved.getStatus()).isEqualTo(MemberStatus.ACTIVE);
     }
 
+    @Test
+    @DisplayName("회원의 닉네임을 수정하면 대상 회원의 닉네임과 수정 일시만 DB에 반영된다.")
+    void updateNickname_existingMember_updatesNicknameAndUpdatedAtInDb() {
+        // given
+        Long targetMemberId = insertMember("target@example.com", "기존닉네임", "ACTIVE");
+        Long otherMemberId = insertMember("other@example.com", "다른유저", "ACTIVE");
+        LocalDateTime pastTime = LocalDateTime.of(2025, 1, 1, 0, 0);
+        jdbcTemplate.update(
+                "UPDATE member SET updated_at = ? WHERE member_id = ?",
+                pastTime, targetMemberId
+        );
+
+        Member member = memberMapper.findById(targetMemberId).orElseThrow();
+        member.changeNickname("변경닉네임");
+
+        // when
+        memberMapper.updateNickname(member);
+
+        // then
+        Member updated = memberMapper.findById(targetMemberId).orElseThrow();
+        assertThat(updated.getNickname()).isEqualTo("변경닉네임");
+        assertThat(updated.getUpdatedAt()).isAfter(pastTime);
+
+        Member other = memberMapper.findById(otherMemberId).orElseThrow();
+        assertThat(other.getNickname()).isEqualTo("다른유저");
+    }
+
     private Long insertMember(String email, String nickname, String status) {
         LocalDateTime now = LocalDateTime.now();
         String sql = """
