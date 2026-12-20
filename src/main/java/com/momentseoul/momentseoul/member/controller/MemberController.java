@@ -4,6 +4,7 @@ import com.momentseoul.momentseoul.auth.util.LoginMemberId;
 import com.momentseoul.momentseoul.global.response.ApiResponse;
 import com.momentseoul.momentseoul.global.swagger.member.MemberControllerDoc;
 import com.momentseoul.momentseoul.member.controller.dto.request.MemberSignUpRequest;
+import com.momentseoul.momentseoul.member.controller.dto.request.NicknameChangeRequest;
 import com.momentseoul.momentseoul.member.controller.dto.response.DuplicateCheckResponse;
 import com.momentseoul.momentseoul.member.controller.dto.response.MemberProfileResponse;
 import com.momentseoul.momentseoul.member.controller.dto.response.MemberSignUpResponse;
@@ -13,6 +14,7 @@ import com.momentseoul.momentseoul.zone.resolver.CurrentZone;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -65,5 +67,15 @@ public class MemberController implements MemberControllerDoc {
     @GetMapping("/me")
     public ApiResponse<MemberProfileResponse> getMyProfile(@LoginMemberId Long memberId) {
         return ApiResponse.success(memberService.getProfile(memberId));
+    }
+
+    @Override
+    @PatchMapping("/me/nickname")
+    public ApiResponse<Void> changeNickname(
+            @LoginMemberId Long memberId,
+            @RequestBody NicknameChangeRequest request
+    ) {
+        memberService.changeNickname(memberId, request.nickname());
+        return ApiResponse.success();
     }
 }
