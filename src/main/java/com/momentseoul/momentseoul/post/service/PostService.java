@@ -1,5 +1,6 @@
 package com.momentseoul.momentseoul.post.service;
 
+import com.momentseoul.momentseoul.comment.mapper.CommentMapper;
 import com.momentseoul.momentseoul.global.error.CoreException;
 import com.momentseoul.momentseoul.image.util.ImageUrlValidator;
 import com.momentseoul.momentseoul.member.domain.Member;
@@ -31,6 +32,7 @@ public class PostService {
     private final PostMapper postMapper;
     private final MemberMapper memberMapper;
     private final PostLikeMapper postLikeMapper;
+    private final CommentMapper commentMapper;
     private final ImageUrlValidator imageUrlValidator;
     private final Clock clock;
 
@@ -113,6 +115,24 @@ public class PostService {
 
         // 6. 응답 DTO 변환 (2번 검증으로 현재 Zone = 게시글 Zone이 보장되므로 현재 Zone 이름을 그대로 사용)
         return PostDetailResponse.of(post, zoneName, author, imageUrls, likeCount, liked, memberId, clock.getZone());
+    }
+
+    // ===================== 게시글 삭제 =====================
+
+    @Transactional
+    public void deletePost(Long memberId, Long zoneId, Long postId) {
+        // 1. 게시글 조회 → 없거나 이미 삭제된 글이면 404
+        Post post = postMapper.findById(postId)
+                .orElseThrow(() -> new CoreException(PostError.NOT_FOUND));
+
+        // 2. 작성자 본인·현재 위치 Zone 검증 후 soft delete (Domain)
+        post.delete(memberId, zoneId);
+
+        // 3. 변경된 게시글 상태를 DB에 반영
+        postMapper.updateStatus(post);
+
+        // 4. 게시글의 모든 댓글 soft delete (게시글과 같은 삭제 시각 사용)
+        commentMapper.deleteAllByPostId(post.getPostId(), post.getUpdatedAt());
     }
 
     // ===================== 내부 헬퍼 =====================

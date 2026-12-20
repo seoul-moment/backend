@@ -244,6 +244,30 @@ class PostMapperTest {
         assertThat(result).isNotNull().isEmpty();
     }
 
+    // ===================== updateStatus =====================
+
+    @Test
+    @DisplayName("삭제 처리한 게시글의 상태를 저장하면 DB의 status와 updated_at이 갱신된다.")
+    void updateStatus_deletedPost_persistsStatusAndUpdatedAt() {
+        // given
+        LocalDateTime createdAt = LocalDateTime.of(2026, 12, 17, 10, 0);
+        Long postId = insertPost(memberId, zoneId, "ACTIVE", createdAt);
+        Post post = postMapper.findById(postId).orElseThrow();
+        post.delete(memberId, zoneId);
+
+        // when
+        int updated = postMapper.updateStatus(post);
+
+        // then
+        assertThat(updated).isEqualTo(1);
+        String status = jdbcTemplate.queryForObject(
+                "SELECT status FROM post WHERE post_id = ?", String.class, postId);
+        LocalDateTime updatedAt = jdbcTemplate.queryForObject(
+                "SELECT updated_at FROM post WHERE post_id = ?", LocalDateTime.class, postId);
+        assertThat(status).isEqualTo("DELETED");
+        assertThat(updatedAt).isAfter(createdAt);
+    }
+
     // ===================== 테스트 데이터 헬퍼 =====================
 
     private Long insertZone(String zoneName) {
@@ -297,4 +321,3 @@ class PostMapperTest {
         return keyHolder.getKey().longValue();
     }
 }
-

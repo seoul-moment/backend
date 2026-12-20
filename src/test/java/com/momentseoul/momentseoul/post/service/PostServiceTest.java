@@ -506,7 +506,142 @@ class PostServiceTest {
                 .isEqualTo(PostError.NOT_FOUND);
     }
 
+    // ===================== deletePost - 성공 =====================
+
+    @Test
+    @DisplayName("작성자가 같은 Zone에서 게시글을 삭제하면 게시글과 모든 댓글이 DELETED로 변경된다.")
+    void deletePost_ownerInSameZone_deletesPostAndAllComments() {
+        // given
+        Long postId = insertPost(memberId, zoneId, "ACTIVE", NOW.minusHours(1));
+        Long parentId = insertComment(postId, null);
+        insertComment(postId, parentId);
+
+        // when
+        postService.deletePost(memberId, zoneId, postId);
+
+        // then
+        assertThat(findPostStatus(postId)).isEqualTo("DELETED");
+        List<String> commentStatuses = jdbcTemplate.queryForList(
+                "SELECT status FROM comment WHERE post_id = ?", String.class, postId);
+        assertThat(commentStatuses).hasSize(2).containsOnly("DELETED");
+    }
+
+    @Test
+    @DisplayName("게시글을 삭제하면 게시글과 댓글의 수정 일시가 같은 삭제 시각으로 갱신된다.")
+    void deletePost_withComments_updatesPostAndCommentsWithSameUpdatedAt() {
+        // given
+        Long postId = insertPost(memberId, zoneId, "ACTIVE", NOW.minusHours(1));
+        insertComment(postId, null);
+
+        // when
+        postService.deletePost(memberId, zoneId, postId);
+
+        // then
+        LocalDateTime postUpdatedAt = jdbcTemplate.queryForObject(
+                "SELECT updated_at FROM post WHERE post_id = ?", LocalDateTime.class, postId);
+        LocalDateTime commentUpdatedAt = jdbcTemplate.queryForObject(
+                "SELECT updated_at FROM comment WHERE post_id = ?", LocalDateTime.class, postId);
+        assertThat(postUpdatedAt).isAfter(NOW.minusHours(1));
+        assertThat(commentUpdatedAt).isEqualTo(postUpdatedAt);
+    }
+
+    @Test
+    @DisplayName("게시글을 삭제해도 이미지와 좋아요 데이터는 그대로 남는다.")
+    void deletePost_withImagesAndLikes_keepsImagesAndLikes() {
+        // given
+        Long postId = insertPost(memberId, zoneId, "ACTIVE", NOW.minusHours(1));
+        insertImage(postId, validImageUrl("jpg"), 0);
+        insertLike(postId, memberId);
+
+        // when
+        postService.deletePost(memberId, zoneId, postId);
+
+        // then
+        Long imageCount = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM post_image WHERE post_id = ?", Long.class, postId);
+        Long likeCount = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM post_like WHERE post_id = ?", Long.class, postId);
+        assertThat(imageCount).isEqualTo(1L);
+        assertThat(likeCount).isEqualTo(1L);
+    }
+
+    // ===================== deletePost - 실패 =====================
+
+    @Test
+    @DisplayName("작성자가 아닌 회원이 게시글을 삭제하면 NOT_POST_OWNER 예외가 발생하고 게시글과 댓글은 유지된다.")
+    void deletePost_notOwner_throwsNotPostOwnerAndKeepsData() {
+        // given
+        Long otherMemberId = insertMember("member2", zoneId, "ACTIVE");
+        Long postId = insertPost(memberId, zoneId, "ACTIVE", NOW.minusHours(1));
+        Long commentId = insertComment(postId, null);
+
+        // when & then
+        assertThatThrownBy(() -> postService.deletePost(otherMemberId, zoneId, postId))
+                .isInstanceOf(CoreException.class)
+                .extracting(e -> ((CoreException) e).getErrorCode())
+                .isEqualTo(PostError.NOT_POST_OWNER);
+        assertThat(findPostStatus(postId)).isEqualTo("ACTIVE");
+        assertThat(findCommentStatus(commentId)).isEqualTo("ACTIVE");
+    }
+
+    @Test
+    @DisplayName("다른 Zone에서 게시글을 삭제하면 ZONE_MISMATCH 예외가 발생하고 게시글과 댓글은 유지된다.")
+    void deletePost_otherZone_throwsZoneMismatchAndKeepsData() {
+        // given
+        Long postId = insertPost(memberId, zoneId, "ACTIVE", NOW.minusHours(1));
+        Long commentId = insertComment(postId, null);
+
+        // when & then
+        assertThatThrownBy(() -> postService.deletePost(memberId, otherZoneId, postId))
+                .isInstanceOf(CoreException.class)
+                .extracting(e -> ((CoreException) e).getErrorCode())
+                .isEqualTo(PostError.ZONE_MISMATCH);
+        assertThat(findPostStatus(postId)).isEqualTo("ACTIVE");
+        assertThat(findCommentStatus(commentId)).isEqualTo("ACTIVE");
+    }
+
+    @Test
+    @DisplayName("이미 삭제된 게시글을 삭제하면 NOT_FOUND 예외가 발생한다.")
+    void deletePost_deletedPost_throwsNotFound() {
+        // given
+        Long postId = insertPost(memberId, zoneId, "DELETED", NOW.minusHours(1));
+
+        // when & then
+        assertThatThrownBy(() -> postService.deletePost(memberId, zoneId, postId))
+                .isInstanceOf(CoreException.class)
+                .extracting(e -> ((CoreException) e).getErrorCode())
+                .isEqualTo(PostError.NOT_FOUND);
+    }
+
+    @Test
+    @DisplayName("존재하지 않는 게시글을 삭제하면 NOT_FOUND 예외가 발생한다.")
+    void deletePost_nonExistingPost_throwsNotFound() {
+        // when & then
+        assertThatThrownBy(() -> postService.deletePost(memberId, zoneId, 999L))
+                .isInstanceOf(CoreException.class)
+                .extracting(e -> ((CoreException) e).getErrorCode())
+                .isEqualTo(PostError.NOT_FOUND);
+    }
+
     // ===================== 테스트 데이터 헬퍼 =====================
+
+    private String findPostStatus(Long postId) {
+        return jdbcTemplate.queryForObject("SELECT status FROM post WHERE post_id = ?", String.class, postId);
+    }
+
+    private String findCommentStatus(Long commentId) {
+        return jdbcTemplate.queryForObject("SELECT status FROM comment WHERE comment_id = ?", String.class, commentId);
+    }
+
+    private Long insertComment(Long postId, Long parentCommentId) {
+        return insertAndReturnKey(
+                """
+                INSERT INTO comment (post_id, member_id, parent_comment_id, content, status, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                postId, memberId, parentCommentId, "댓글 본문", "ACTIVE", NOW, NOW
+        );
+    }
 
     private String validImageUrl(String extension) {
         return storageProperties.publicUrl() + "/" + storageProperties.bucket() + "/"

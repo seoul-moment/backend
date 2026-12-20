@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.momentseoul.momentseoul.comment.mapper.CommentMapper">
+
+    <update id="deleteAllByPostId">
+        UPDATE comment
+        SET status = 'DELETED',
+        updated_at = #{updatedAt}
+        WHERE post_id = #{postId}
+        AND status = 'ACTIVE'
+    </update>
+
+</mapper>
