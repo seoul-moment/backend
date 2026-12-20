@@ -2,12 +2,15 @@ package com.momentseoul.momentseoul.global.swagger.member;
 
 import com.momentseoul.momentseoul.global.error.CommonError;
 import com.momentseoul.momentseoul.global.swagger.ApiErrorCodes;
+import com.momentseoul.momentseoul.image.exception.ImageError;
 import com.momentseoul.momentseoul.member.controller.dto.request.MemberSignUpRequest;
 import com.momentseoul.momentseoul.member.controller.dto.request.NicknameChangeRequest;
 import com.momentseoul.momentseoul.member.controller.dto.request.PasswordChangeRequest;
+import com.momentseoul.momentseoul.member.controller.dto.request.ProfileImageUpdateRequest;
 import com.momentseoul.momentseoul.member.controller.dto.response.DuplicateCheckResponse;
 import com.momentseoul.momentseoul.member.controller.dto.response.MemberProfileResponse;
 import com.momentseoul.momentseoul.member.controller.dto.response.MemberSignUpResponse;
+import com.momentseoul.momentseoul.member.controller.dto.response.ProfileImageUpdateResponse;
 import com.momentseoul.momentseoul.member.exception.MemberError;
 import com.momentseoul.momentseoul.zone.exception.ZoneError;
 import com.momentseoul.momentseoul.zone.resolver.CurrentLocation;
@@ -143,5 +146,22 @@ public interface MemberControllerDoc {
     com.momentseoul.momentseoul.global.response.ApiResponse<Void> changePassword(
             @Parameter(hidden = true) Jwt jwt,
             PasswordChangeRequest request
+    );
+
+    @Operation(
+            summary = "프로필 이미지 변경",
+            description = "업로드된 서비스 이미지 저장소 URL로 프로필 이미지를 변경합니다. "
+                    + "profileImageUrl에 null을 전달하면 기본 프로필 이미지로 복귀하며, "
+                    + "서비스 이미지 저장소 주소가 아닌 외부 URL이나 잘못된 형식의 URL은 차단됩니다."
+    )
+    @ApiResponse(responseCode = "200", description = "프로필 이미지 변경 성공")
+    @ApiErrorCodes(
+            image = {ImageError.INVALID_IMAGE_URL},
+            member = {MemberError.NOT_FOUND, MemberError.INACTIVE_MEMBER},
+            common = {CommonError.UNAUTHORIZED, CommonError.INVALID_REQUEST}
+    )
+    com.momentseoul.momentseoul.global.response.ApiResponse<ProfileImageUpdateResponse> updateProfileImage(
+            @Parameter(hidden = true) Long memberId,
+            ProfileImageUpdateRequest request
     );
 }
