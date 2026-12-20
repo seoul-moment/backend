@@ -48,4 +48,11 @@
         #{zoneId}, #{status}, #{createdAt}, #{updatedAt})
     </insert>
 
+    <update id="updateNickname">
+        UPDATE member
+        SET nickname = #{nickname},
+            updated_at = #{updatedAt}
+        WHERE member_id = #{memberId}
+    </update>
+
 </mapper>
