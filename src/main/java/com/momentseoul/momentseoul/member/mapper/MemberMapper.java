@@ -28,4 +28,6 @@ public interface MemberMapper {
     int updatePassword(Member member);
 
     int updateProfileImage(Member member);
+
+    int updateWithdrawal(Member member);
 }
