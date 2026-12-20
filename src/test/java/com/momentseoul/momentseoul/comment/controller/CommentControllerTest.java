@@ -1,0 +1,354 @@
+package com.momentseoul.momentseoul.comment.controller;
+
+import com.momentseoul.momentseoul.auth.util.JwtTokenProvider;
+import com.momentseoul.momentseoul.comment.controller.dto.request.CommentCreateRequest;
+import com.momentseoul.momentseoul.comment.exception.CommentError;
+import com.momentseoul.momentseoul.global.error.CommonError;
+import com.momentseoul.momentseoul.post.exception.PostError;
+import com.momentseoul.momentseoul.support.ApiTest;
+import com.momentseoul.momentseoul.zone.exception.ZoneError;
+import lombok.RequiredArgsConstructor;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.springframework.core.io.ClassPathResource;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
+import org.springframework.jdbc.support.GeneratedKeyHolder;
+import org.springframework.jdbc.support.KeyHolder;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
+import tools.jackson.databind.ObjectMapper;
+
+import javax.sql.DataSource;
+import java.sql.PreparedStatement;
+import java.sql.Statement;
+import java.time.LocalDateTime;
+import java.util.Map;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+@ApiTest
+@RequiredArgsConstructor
+class CommentControllerTest {
+
+    // 강남구 / 마포구 내부 좌표 (zone-data.sql 실제 경계 기준)
+    private static final String GANGNAM_LAT = "37.4981";
+    private static final String GANGNAM_LNG = "127.0285";
+    private static final String MAPO_LAT = "37.5663";
+    private static final String MAPO_LNG = "126.9019";
+
+    private final MockMvc mockMvc;
+    private final JwtTokenProvider jwtTokenProvider;
+    private final JdbcTemplate jdbcTemplate;
+    private final DataSource dataSource;
+    private final ObjectMapper objectMapper;
+
+    private Long gangnamZoneId;
+    private Long memberId;
+    private Long postId;
+    private String accessToken;
+
+    @BeforeEach
+    void setUp() {
+        new ResourceDatabasePopulator(new ClassPathResource("sql/zone-data.sql")).execute(dataSource);
+        gangnamZoneId = findZoneId("강남구");
+        memberId = insertMember("member1", gangnamZoneId);
+        postId = insertPost(memberId, gangnamZoneId, "ACTIVE");
+        accessToken = jwtTokenProvider.issueAccessToken(memberId);
+    }
+
+    // ===================== POST /api/v1/posts/{postId}/comments =====================
+
+    @Test
+    @DisplayName("현재 위치 Zone의 게시글에 원 댓글을 작성하면 200 OK와 생성된 댓글 ID를 반환하고 부모 댓글 없이 저장된다.")
+    void createComment_rootComment_returnsCommentId() throws Exception {
+        // given
+        String body = toJson(new CommentCreateRequest("여기 붕어빵 맛있어요", null));
+
+        // when
+        MvcResult result = mockMvc.perform(post("/api/v1/posts/{postId}/comments", postId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
+                        .header("X-Latitude", GANGNAM_LAT)
+                        .header("X-Longitude", GANGNAM_LNG)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.result").value("SUCCESS"))
+                .andExpect(jsonPath("$.data.commentId").isNumber())
+                .andReturn();
+
+        // then
+        Long commentId = readCommentId(result);
+        Map<String, Object> row = findComment(commentId);
+        assertThat(row.get("post_id")).isEqualTo(postId);
+        assertThat(row.get("member_id")).isEqualTo(memberId);
+        assertThat(row.get("parent_comment_id")).isNull();
+        assertThat(row.get("content")).isEqualTo("여기 붕어빵 맛있어요");
+        assertThat(row.get("status")).isEqualTo("ACTIVE");
+    }
+
+    @Test
+    @DisplayName("원 댓글 ID를 parentCommentId로 지정하면 200 OK와 함께 대댓글로 저장된다.")
+    void createComment_replyToRootComment_savesReply() throws Exception {
+        // given
+        Long rootId = insertComment(postId, null, "ACTIVE");
+        String body = toJson(new CommentCreateRequest("저도 가봤어요", rootId));
+
+        // when
+        MvcResult result = mockMvc.perform(post("/api/v1/posts/{postId}/comments", postId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
+                        .header("X-Latitude", GANGNAM_LAT)
+                        .header("X-Longitude", GANGNAM_LNG)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.result").value("SUCCESS"))
+                .andReturn();
+
+        // then
+        assertThat(findComment(readCommentId(result)).get("parent_comment_id")).isEqualTo(rootId);
+    }
+
+    @Test
+    @DisplayName("대댓글 ID를 parentCommentId로 지정하면 200 OK와 함께 원 댓글의 대댓글로 저장된다.")
+    void createComment_replyToReply_savesUnderRootComment() throws Exception {
+        // given
+        Long rootId = insertComment(postId, null, "ACTIVE");
+        Long replyId = insertComment(postId, rootId, "ACTIVE");
+        String body = toJson(new CommentCreateRequest("@member1 맞아요", replyId));
+
+        // when
+        MvcResult result = mockMvc.perform(post("/api/v1/posts/{postId}/comments", postId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
+                        .header("X-Latitude", GANGNAM_LAT)
+                        .header("X-Longitude", GANGNAM_LNG)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.result").value("SUCCESS"))
+                .andReturn();
+
+        // then
+        assertThat(findComment(readCommentId(result)).get("parent_comment_id")).isEqualTo(rootId);
+    }
+
+    @Test
+    @DisplayName("다른 게시글의 댓글을 parentCommentId로 지정하면 400 상태와 C_004 에러를 반환한다.")
+    void createComment_parentInOtherPost_returns400() throws Exception {
+        // given
+        Long otherPostId = insertPost(memberId, gangnamZoneId, "ACTIVE");
+        Long otherPostCommentId = insertComment(otherPostId, null, "ACTIVE");
+        String body = toJson(new CommentCreateRequest("답글", otherPostCommentId));
+
+        // when & then
+        mockMvc.perform(post("/api/v1/posts/{postId}/comments", postId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
+                        .header("X-Latitude", GANGNAM_LAT)
+                        .header("X-Longitude", GANGNAM_LNG)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.result").value("ERROR"))
+                .andExpect(jsonPath("$.error.code").value(CommentError.INVALID_PARENT_COMMENT.getCode()));
+    }
+
+    @Test
+    @DisplayName("삭제된 댓글을 parentCommentId로 지정하면 404 상태와 C_002 에러를 반환한다.")
+    void createComment_deletedParent_returns404() throws Exception {
+        // given
+        Long deletedParentId = insertComment(postId, null, "DELETED");
+        String body = toJson(new CommentCreateRequest("답글", deletedParentId));
+
+        // when & then
+        mockMvc.perform(post("/api/v1/posts/{postId}/comments", postId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
+                        .header("X-Latitude", GANGNAM_LAT)
+                        .header("X-Longitude", GANGNAM_LNG)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.result").value("ERROR"))
+                .andExpect(jsonPath("$.error.code").value(CommentError.NOT_FOUND.getCode()));
+    }
+
+    @Test
+    @DisplayName("다른 Zone에서 게시글에 댓글을 작성하면 403 상태와 P_005 에러를 반환한다.")
+    void createComment_otherZone_returns403() throws Exception {
+        // given
+        String body = toJson(new CommentCreateRequest("댓글", null));
+
+        // when & then
+        mockMvc.perform(post("/api/v1/posts/{postId}/comments", postId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
+                        .header("X-Latitude", MAPO_LAT)
+                        .header("X-Longitude", MAPO_LNG)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.result").value("ERROR"))
+                .andExpect(jsonPath("$.error.code").value(PostError.ZONE_MISMATCH.getCode()));
+    }
+
+    @Test
+    @DisplayName("삭제된 게시글에 댓글을 작성하면 404 상태와 P_003 에러를 반환한다.")
+    void createComment_deletedPost_returns404() throws Exception {
+        // given
+        Long deletedPostId = insertPost(memberId, gangnamZoneId, "DELETED");
+        String body = toJson(new CommentCreateRequest("댓글", null));
+
+        // when & then
+        mockMvc.perform(post("/api/v1/posts/{postId}/comments", deletedPostId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
+                        .header("X-Latitude", GANGNAM_LAT)
+                        .header("X-Longitude", GANGNAM_LNG)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.result").value("ERROR"))
+                .andExpect(jsonPath("$.error.code").value(PostError.NOT_FOUND.getCode()));
+    }
+
+    @Test
+    @DisplayName("본문이 500자를 초과하면 400 상태와 C_001 에러를 반환한다.")
+    void createComment_contentOver500_returns400() throws Exception {
+        // given
+        String body = toJson(new CommentCreateRequest("가".repeat(501), null));
+
+        // when & then
+        mockMvc.perform(post("/api/v1/posts/{postId}/comments", postId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
+                        .header("X-Latitude", GANGNAM_LAT)
+                        .header("X-Longitude", GANGNAM_LNG)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.result").value("ERROR"))
+                .andExpect(jsonPath("$.error.code").value(CommentError.INVALID_CONTENT.getCode()));
+    }
+
+    @Test
+    @DisplayName("본문 없이 댓글을 작성하면 400 상태와 C_001 에러를 반환한다.")
+    void createComment_missingContent_returns400() throws Exception {
+        // given
+        String body = toJson(new CommentCreateRequest(null, null));
+
+        // when & then
+        mockMvc.perform(post("/api/v1/posts/{postId}/comments", postId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
+                        .header("X-Latitude", GANGNAM_LAT)
+                        .header("X-Longitude", GANGNAM_LNG)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.result").value("ERROR"))
+                .andExpect(jsonPath("$.error.code").value(CommentError.INVALID_CONTENT.getCode()));
+    }
+
+    @Test
+    @DisplayName("위치 헤더 없이 댓글을 작성하면 400 상태와 Z_001 에러를 반환한다.")
+    void createComment_missingLocationHeader_returns400() throws Exception {
+        // given
+        String body = toJson(new CommentCreateRequest("댓글", null));
+
+        // when & then
+        mockMvc.perform(post("/api/v1/posts/{postId}/comments", postId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.result").value("ERROR"))
+                .andExpect(jsonPath("$.error.code").value(ZoneError.MISSING_LOCATION_HEADER.getCode()));
+    }
+
+    @Test
+    @DisplayName("인증 토큰 없이 댓글을 작성하면 401 상태와 UNAUTHORIZED 에러를 반환한다.")
+    void createComment_unauthenticated_returns401() throws Exception {
+        // given
+        String body = toJson(new CommentCreateRequest("댓글", null));
+
+        // when & then
+        mockMvc.perform(post("/api/v1/posts/{postId}/comments", postId)
+                        .header("X-Latitude", GANGNAM_LAT)
+                        .header("X-Longitude", GANGNAM_LNG)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.result").value("ERROR"))
+                .andExpect(jsonPath("$.error.code").value(CommonError.UNAUTHORIZED.getCode()));
+    }
+
+    // ===================== 테스트 헬퍼 =====================
+
+    private String toJson(Object value) {
+        return objectMapper.writeValueAsString(value);
+    }
+
+    private Long readCommentId(MvcResult result) throws Exception {
+        return objectMapper.readTree(result.getResponse().getContentAsString())
+                .path("data").path("commentId").asLong();
+    }
+
+    private Map<String, Object> findComment(Long commentId) {
+        return jdbcTemplate.queryForMap(
+                "SELECT post_id, member_id, parent_comment_id, content, status FROM comment WHERE comment_id = ?",
+                commentId);
+    }
+
+    private Long findZoneId(String zoneName) {
+        return jdbcTemplate.queryForObject("SELECT zone_id FROM zone WHERE zone_name = ?", Long.class, zoneName);
+    }
+
+    private Long insertMember(String nickname, Long zoneId) {
+        LocalDateTime now = LocalDateTime.now();
+        return insertAndReturnKey(
+                """
+                INSERT INTO member (email, nickname, password, profile_image_url, birth_date, gender,
+                                    zone_id, status, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                nickname + "@momentseoul.com", nickname, "encoded-password", "/images/default-profile.png",
+                "2000-01-01", "MALE", zoneId, "ACTIVE", now, now
+        );
+    }
+
+    private Long insertPost(Long writerId, Long zoneId, String status) {
+        LocalDateTime now = LocalDateTime.now();
+        return insertAndReturnKey(
+                """
+                INSERT INTO post (member_id, resident_type, zone_id, content, latitude, longitude,
+                                  status, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                writerId, "RESIDENT", zoneId, "게시글 본문", 37.4981, 127.0285, status, now, now
+        );
+    }
+
+    private Long insertComment(Long targetPostId, Long parentCommentId, String status) {
+        LocalDateTime now = LocalDateTime.now();
+        return insertAndReturnKey(
+                """
+                INSERT INTO comment (post_id, member_id, parent_comment_id, content, status, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                targetPostId, memberId, parentCommentId, "댓글 본문", status, now, now
+        );
+    }
+
+    private Long insertAndReturnKey(String sql, Object... args) {
+        KeyHolder keyHolder = new GeneratedKeyHolder();
+        jdbcTemplate.update(connection -> {
+            PreparedStatement ps = connection.prepareStatement(sql, Statement.RETURN_GENERATED_KEYS);
+            for (int i = 0; i < args.length; i++) {
+                ps.setObject(i + 1, args[i]);
+            }
+            return ps;
+        }, keyHolder);
+        return keyHolder.getKey().longValue();
+    }
+}

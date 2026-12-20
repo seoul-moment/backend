@@ -1,11 +1,17 @@
 package com.momentseoul.momentseoul.comment.mapper;
 
+import com.momentseoul.momentseoul.comment.domain.Comment;
 import java.time.LocalDateTime;
+import java.util.Optional;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 
 @Mapper
 public interface CommentMapper {
+
+    void save(Comment comment);
+
+    Optional<Comment> findById(@Param("commentId") Long commentId);
 
     int deleteAllByPostId(
             @Param("postId") Long postId,

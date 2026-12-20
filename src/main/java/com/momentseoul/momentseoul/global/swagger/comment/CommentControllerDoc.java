@@ -1,0 +1,50 @@
+package com.momentseoul.momentseoul.global.swagger.comment;
+
+import com.momentseoul.momentseoul.comment.controller.dto.request.CommentCreateRequest;
+import com.momentseoul.momentseoul.comment.controller.dto.response.CommentCreateResponse;
+import com.momentseoul.momentseoul.comment.exception.CommentError;
+import com.momentseoul.momentseoul.global.error.CommonError;
+import com.momentseoul.momentseoul.global.swagger.ApiErrorCodes;
+import com.momentseoul.momentseoul.member.exception.MemberError;
+import com.momentseoul.momentseoul.post.exception.PostError;
+import com.momentseoul.momentseoul.zone.domain.Zone;
+import com.momentseoul.momentseoul.zone.exception.ZoneError;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.Parameters;
+import io.swagger.v3.oas.annotations.enums.ParameterIn;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.tags.Tag;
+
+@Tag(name = "Comments", description = "💬 댓글 API - 댓글·대댓글 조회, 작성, 수정, 삭제 API")
+public interface CommentControllerDoc {
+
+    @Operation(
+            summary = "댓글 / 대댓글 작성",
+            description = "현재 위치 Zone에 속한 게시글에 원 댓글 또는 대댓글을 작성합니다. "
+                    + "parentCommentId를 생략하면 원 댓글, 지정하면 대댓글로 저장됩니다. "
+                    + "대댓글은 depth 1까지만 허용되며, 대댓글에 답글을 달아도 원 댓글의 대댓글로 저장됩니다. "
+                    + "현재 위치 Zone과 게시글의 Zone이 다르거나 삭제된 게시글에는 작성할 수 없습니다."
+    )
+    @Parameters({
+            @Parameter(in = ParameterIn.HEADER, name = "X-Latitude", required = true,
+                    description = "현재 위치 위도", example = "37.4979", schema = @Schema(type = "number")),
+            @Parameter(in = ParameterIn.HEADER, name = "X-Longitude", required = true,
+                    description = "현재 위치 경도", example = "127.0276", schema = @Schema(type = "number"))
+    })
+    @ApiResponse(responseCode = "200", description = "댓글 작성 성공")
+    @ApiErrorCodes(
+            comment = {CommentError.INVALID_CONTENT, CommentError.INVALID_PARENT_COMMENT, CommentError.NOT_FOUND},
+            post = {PostError.NOT_FOUND, PostError.ZONE_MISMATCH},
+            member = {MemberError.NOT_FOUND, MemberError.INACTIVE_MEMBER},
+            zone = {ZoneError.MISSING_LOCATION_HEADER, ZoneError.INVALID_COORDINATE, ZoneError.OUT_OF_SERVICE_AREA},
+            common = {CommonError.UNAUTHORIZED, CommonError.INVALID_REQUEST}
+    )
+    com.momentseoul.momentseoul.global.response.ApiResponse<CommentCreateResponse> createComment(
+            @Parameter(hidden = true) Long memberId,
+            @Parameter(hidden = true) Zone zone,
+            @Parameter(description = "게시글 ID", example = "1") Long postId,
+            CommentCreateRequest request
+    );
+}
