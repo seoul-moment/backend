@@ -1,10 +1,12 @@
 package com.momentseoul.momentseoul.member.controller;
 
+import com.momentseoul.momentseoul.auth.util.JwtTokenProvider;
 import com.momentseoul.momentseoul.auth.util.LoginMemberId;
 import com.momentseoul.momentseoul.global.response.ApiResponse;
 import com.momentseoul.momentseoul.global.swagger.member.MemberControllerDoc;
 import com.momentseoul.momentseoul.member.controller.dto.request.MemberSignUpRequest;
 import com.momentseoul.momentseoul.member.controller.dto.request.NicknameChangeRequest;
+import com.momentseoul.momentseoul.member.controller.dto.request.PasswordChangeRequest;
 import com.momentseoul.momentseoul.member.controller.dto.response.DuplicateCheckResponse;
 import com.momentseoul.momentseoul.member.controller.dto.response.MemberProfileResponse;
 import com.momentseoul.momentseoul.member.controller.dto.response.MemberSignUpResponse;
@@ -13,6 +15,8 @@ import com.momentseoul.momentseoul.zone.resolver.CurrentLocation;
 import com.momentseoul.momentseoul.zone.resolver.CurrentZone;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.MediaType;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -27,6 +31,7 @@ import org.springframework.web.bind.annotation.RestController;
 public class MemberController implements MemberControllerDoc {
 
     private final MemberService memberService;
+    private final JwtTokenProvider jwtTokenProvider;
 
     @Override
     @PostMapping
@@ -76,6 +81,22 @@ public class MemberController implements MemberControllerDoc {
             @RequestBody NicknameChangeRequest request
     ) {
         memberService.changeNickname(memberId, request.nickname());
+        return ApiResponse.success();
+    }
+
+    @Override
+    @PatchMapping("/me/password")
+    public ApiResponse<Void> changePassword(
+            @AuthenticationPrincipal Jwt jwt,
+            @RequestBody PasswordChangeRequest request
+    ) {
+        memberService.changePassword(
+                jwtTokenProvider.extractMemberId(jwt),
+                request.currentPassword(),
+                request.newPassword(),
+                jwt.getId(),
+                jwtTokenProvider.getRemainingValidity(jwt)
+        );
         return ApiResponse.success();
     }
 }

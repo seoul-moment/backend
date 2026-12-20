@@ -4,6 +4,7 @@ import com.momentseoul.momentseoul.global.error.CommonError;
 import com.momentseoul.momentseoul.global.swagger.ApiErrorCodes;
 import com.momentseoul.momentseoul.member.controller.dto.request.MemberSignUpRequest;
 import com.momentseoul.momentseoul.member.controller.dto.request.NicknameChangeRequest;
+import com.momentseoul.momentseoul.member.controller.dto.request.PasswordChangeRequest;
 import com.momentseoul.momentseoul.member.controller.dto.response.DuplicateCheckResponse;
 import com.momentseoul.momentseoul.member.controller.dto.response.MemberProfileResponse;
 import com.momentseoul.momentseoul.member.controller.dto.response.MemberSignUpResponse;
@@ -18,6 +19,7 @@ import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.security.SecurityRequirements;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import org.springframework.security.oauth2.jwt.Jwt;
 
 @Tag(name = "Members", description = "👤 회원 API - 회원가입, 중복 확인, 내 정보 조회·수정, 탈퇴 API")
 public interface MemberControllerDoc {
@@ -120,5 +122,26 @@ public interface MemberControllerDoc {
     com.momentseoul.momentseoul.global.response.ApiResponse<Void> changeNickname(
             @Parameter(hidden = true) Long memberId,
             NicknameChangeRequest request
+    );
+
+    @Operation(
+            summary = "비밀번호 변경",
+            description = "현재 비밀번호를 확인한 뒤 새 비밀번호(최소 8자 이상, 현재 비밀번호와 달라야 함)로 변경합니다. "
+                    + "변경 완료 시 Redis의 Refresh Token을 삭제하고 사용 중인 Access Token을 남은 만료 시간만큼 블랙리스트에 등록하여 재로그인하도록 합니다."
+    )
+    @ApiResponse(responseCode = "200", description = "비밀번호 변경 성공")
+    @ApiErrorCodes(
+            member = {
+                    MemberError.INVALID_PASSWORD,
+                    MemberError.SAME_AS_CURRENT_PASSWORD,
+                    MemberError.PASSWORD_MISMATCH,
+                    MemberError.NOT_FOUND,
+                    MemberError.INACTIVE_MEMBER
+            },
+            common = {CommonError.INVALID_REQUEST, CommonError.UNAUTHORIZED}
+    )
+    com.momentseoul.momentseoul.global.response.ApiResponse<Void> changePassword(
+            @Parameter(hidden = true) Jwt jwt,
+            PasswordChangeRequest request
     );
 }

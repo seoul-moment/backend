@@ -55,4 +55,12 @@
         WHERE member_id = #{memberId}
     </update>
 
+    <update id="updatePassword">
+        UPDATE member
+        SET password = #{password},
+            updated_at = #{updatedAt}
+        WHERE member_id = #{memberId}
+          AND status = 'ACTIVE'
+    </update>
+
 </mapper>

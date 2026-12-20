@@ -295,6 +295,70 @@ class MemberMapperTest {
         assertThat(other.getNickname()).isEqualTo("다른유저");
     }
 
+    @Test
+    @DisplayName("활성 회원의 비밀번호를 변경하면 1을 반환하고 DB의 비밀번호와 수정 일시가 갱신된다.")
+    void updatePassword_activeMember_updatesPasswordAndUpdatedAt() {
+        // given
+        Long memberId = insertMember("user@example.com", "모먼트유저", "ACTIVE");
+        LocalDateTime previousUpdatedAt = LocalDateTime.of(2025, 1, 1, 0, 0);
+        jdbcTemplate.update(
+                "UPDATE member SET updated_at = ? WHERE member_id = ?",
+                previousUpdatedAt, memberId
+        );
+        Member member = memberMapper.findById(memberId).orElseThrow();
+        member.changePassword("$2a$10$newEncodedPassword");
+
+        // when
+        int updated = memberMapper.updatePassword(member);
+
+        // then
+        assertThat(updated).isEqualTo(1);
+        Member reloaded = memberMapper.findById(memberId).orElseThrow();
+        assertThat(reloaded.getPassword()).isEqualTo("$2a$10$newEncodedPassword");
+        assertThat(reloaded.getUpdatedAt()).isAfter(previousUpdatedAt);
+    }
+
+    @Test
+    @DisplayName("비활성(INACTIVE) 회원의 비밀번호를 변경하려 하면 0을 반환하고 DB의 비밀번호가 유지된다.")
+    void updatePassword_inactiveMember_returnsZeroAndDoesNotUpdate() {
+        // given
+        Long memberId = insertMember("user@example.com", "모먼트유저", "ACTIVE");
+        Member member = memberMapper.findById(memberId).orElseThrow();
+        jdbcTemplate.update(
+                "UPDATE member SET status = 'INACTIVE', deleted_at = NOW() WHERE member_id = ?",
+                memberId
+        );
+        member.changePassword("$2a$10$newEncodedPassword");
+
+        // when
+        int updated = memberMapper.updatePassword(member);
+
+        // then
+        assertThat(updated).isEqualTo(0);
+        Member reloaded = memberMapper.findById(memberId).orElseThrow();
+        assertThat(reloaded.getPassword()).isEqualTo("$2a$10$encodedPassword");
+    }
+
+    @Test
+    @DisplayName("존재하지 않는 회원의 비밀번호를 변경하려 하면 0을 반환한다.")
+    void updatePassword_nonExistingMember_returnsZero() {
+        // given
+        Member member = Member.create(
+                "ghost@example.com",
+                "없는유저",
+                "$2a$10$newEncodedPassword",
+                LocalDate.of(1998, 5, 10),
+                Gender.MALE,
+                null
+        );
+
+        // when
+        int updated = memberMapper.updatePassword(member);
+
+        // then
+        assertThat(updated).isEqualTo(0);
+    }
+
     private Long insertMember(String email, String nickname, String status) {
         LocalDateTime now = LocalDateTime.now();
         String sql = """
