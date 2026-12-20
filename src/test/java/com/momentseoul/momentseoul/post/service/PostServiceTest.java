@@ -1,12 +1,15 @@
 package com.momentseoul.momentseoul.post.service;
 
 import com.momentseoul.momentseoul.global.config.StorageProperties;
+import com.momentseoul.momentseoul.global.error.CommonError;
 import com.momentseoul.momentseoul.global.error.CoreException;
 import com.momentseoul.momentseoul.image.exception.ImageError;
 import com.momentseoul.momentseoul.member.domain.ResidentType;
 import com.momentseoul.momentseoul.member.exception.MemberError;
 import com.momentseoul.momentseoul.post.controller.dto.response.PostAvailabilityResponse;
 import com.momentseoul.momentseoul.post.controller.dto.response.PostDetailResponse;
+import com.momentseoul.momentseoul.post.controller.dto.response.PostFeedItemResponse;
+import com.momentseoul.momentseoul.post.controller.dto.response.PostFeedResponse;
 import com.momentseoul.momentseoul.post.exception.PostError;
 import com.momentseoul.momentseoul.support.FixedClockTestConfiguration;
 import com.momentseoul.momentseoul.support.ServiceTest;
@@ -257,6 +260,223 @@ class PostServiceTest {
                 .isInstanceOf(CoreException.class)
                 .extracting(e -> ((CoreException) e).getErrorCode())
                 .isEqualTo(MemberError.INACTIVE_MEMBER);
+    }
+
+    // ===================== getFeed - 성공 =====================
+
+    @Test
+    @DisplayName("게시글 수가 size보다 적으면 최신순 목록과 hasNext=false, nextCursor=null을 반환한다.")
+    void getFeed_postsWithinSize_returnsLastPage() {
+        // given
+        Long first = insertPost(memberId, zoneId, "ACTIVE", NOW.minusHours(2));
+        Long second = insertPost(memberId, zoneId, "ACTIVE", NOW.minusHours(1));
+
+        // when
+        PostFeedResponse response = postService.getFeed(memberId, zoneId, null, 20);
+
+        // then
+        assertThat(response.posts()).extracting(PostFeedItemResponse::postId).containsExactly(second, first);
+        assertThat(response.hasNext()).isFalse();
+        assertThat(response.nextCursor()).isNull();
+    }
+
+    @Test
+    @DisplayName("게시글 수가 size와 같으면 hasNext=false, nextCursor=null을 반환한다.")
+    void getFeed_postsEqualToSize_returnsHasNextFalse() {
+        // given
+        insertPost(memberId, zoneId, "ACTIVE", NOW.minusHours(2));
+        insertPost(memberId, zoneId, "ACTIVE", NOW.minusHours(1));
+
+        // when
+        PostFeedResponse response = postService.getFeed(memberId, zoneId, null, 2);
+
+        // then
+        assertThat(response.posts()).hasSize(2);
+        assertThat(response.hasNext()).isFalse();
+        assertThat(response.nextCursor()).isNull();
+    }
+
+    @Test
+    @DisplayName("게시글 수가 size보다 많으면 size개만 반환하고 hasNext=true와 마지막 게시글 ID를 nextCursor로 반환한다.")
+    void getFeed_morePostsThanSize_returnsHasNextAndNextCursor() {
+        // given
+        insertPost(memberId, zoneId, "ACTIVE", NOW.minusHours(3));
+        Long second = insertPost(memberId, zoneId, "ACTIVE", NOW.minusHours(2));
+        Long third = insertPost(memberId, zoneId, "ACTIVE", NOW.minusHours(1));
+
+        // when
+        PostFeedResponse response = postService.getFeed(memberId, zoneId, null, 2);
+
+        // then
+        assertThat(response.posts()).extracting(PostFeedItemResponse::postId).containsExactly(third, second);
+        assertThat(response.hasNext()).isTrue();
+        assertThat(response.nextCursor()).isEqualTo(second);
+    }
+
+    @Test
+    @DisplayName("nextCursor로 다음 페이지를 조회하면 이전 페이지 이후의 게시글을 반환한다.")
+    void getFeed_withNextCursor_returnsNextPage() {
+        // given
+        Long first = insertPost(memberId, zoneId, "ACTIVE", NOW.minusHours(3));
+        insertPost(memberId, zoneId, "ACTIVE", NOW.minusHours(2));
+        insertPost(memberId, zoneId, "ACTIVE", NOW.minusHours(1));
+        Long nextCursor = postService.getFeed(memberId, zoneId, null, 2).nextCursor();
+
+        // when
+        PostFeedResponse response = postService.getFeed(memberId, zoneId, nextCursor, 2);
+
+        // then
+        assertThat(response.posts()).extracting(PostFeedItemResponse::postId).containsExactly(first);
+        assertThat(response.hasNext()).isFalse();
+        assertThat(response.nextCursor()).isNull();
+    }
+
+    @Test
+    @DisplayName("다른 Zone의 글과 삭제된 글은 피드에 포함되지 않는다.")
+    void getFeed_otherZoneAndDeletedPosts_areExcluded() {
+        // given
+        Long postId = insertPost(memberId, zoneId, "ACTIVE", NOW.minusHours(3));
+        insertPost(memberId, zoneId, "DELETED", NOW.minusHours(2));
+        insertPost(memberId, otherZoneId, "ACTIVE", NOW.minusHours(1));
+
+        // when
+        PostFeedResponse response = postService.getFeed(memberId, zoneId, null, 20);
+
+        // then
+        assertThat(response.posts()).extracting(PostFeedItemResponse::postId).containsExactly(postId);
+    }
+
+    @Test
+    @DisplayName("피드 게시글에 작성자·대표 이미지·이미지 수·좋아요·댓글 수와 KST 작성 일시를 담아 반환한다.")
+    void getFeed_postWithImagesLikesComments_returnsItemFields() {
+        // given
+        Long postId = insertPost(memberId, zoneId, "ACTIVE", NOW.minusHours(1));
+        String firstImageUrl = validImageUrl("jpg");
+        insertImage(postId, validImageUrl("png"), 1);
+        insertImage(postId, firstImageUrl, 0);
+        insertLike(postId, memberId);
+        Long commentId = insertComment(postId, null);
+        insertComment(postId, commentId);
+
+        // when
+        PostFeedResponse response = postService.getFeed(memberId, zoneId, null, 20);
+
+        // then
+        assertThat(response.posts()).singleElement().satisfies(item -> {
+            assertThat(item.postId()).isEqualTo(postId);
+            assertThat(item.authorNickname()).isEqualTo("member1");
+            assertThat(item.authorProfileImageUrl()).isEqualTo("/images/default-profile.png");
+            assertThat(item.residentType()).isEqualTo(ResidentType.RESIDENT);
+            assertThat(item.content()).isEqualTo("게시글 본문");
+            assertThat(item.thumbnailUrl()).isEqualTo(firstImageUrl);
+            assertThat(item.imageCount()).isEqualTo(2);
+            assertThat(item.likeCount()).isEqualTo(1);
+            assertThat(item.liked()).isTrue();
+            assertThat(item.commentCount()).isEqualTo(2);
+            assertThat(item.createdAt()).isEqualTo(OffsetDateTime.of(NOW.minusHours(1), ZoneOffset.ofHours(9)));
+        });
+    }
+
+    @Test
+    @DisplayName("이미지·좋아요·댓글이 없으면 대표 이미지는 null, 집계값은 0, liked는 false를 반환한다.")
+    void getFeed_postWithoutImagesLikesComments_returnsNullThumbnailAndZeroCounts() {
+        // given
+        insertPost(memberId, zoneId, "ACTIVE", NOW.minusHours(1));
+
+        // when
+        PostFeedResponse response = postService.getFeed(memberId, zoneId, null, 20);
+
+        // then
+        assertThat(response.posts()).singleElement().satisfies(item -> {
+            assertThat(item.thumbnailUrl()).isNull();
+            assertThat(item.imageCount()).isZero();
+            assertThat(item.likeCount()).isZero();
+            assertThat(item.liked()).isFalse();
+            assertThat(item.commentCount()).isZero();
+        });
+    }
+
+    @Test
+    @DisplayName("다른 회원만 좋아요한 게시글이면 좋아요 수와 liked=false를 반환한다.")
+    void getFeed_likedOnlyByOthers_returnsLikeCountAndLikedFalse() {
+        // given
+        Long postId = insertPost(memberId, zoneId, "ACTIVE", NOW.minusHours(1));
+        Long otherMemberId = insertMember("member2", zoneId, "ACTIVE");
+        insertLike(postId, otherMemberId);
+
+        // when
+        PostFeedResponse response = postService.getFeed(memberId, zoneId, null, 20);
+
+        // then
+        assertThat(response.posts()).singleElement().satisfies(item -> {
+            assertThat(item.likeCount()).isEqualTo(1);
+            assertThat(item.liked()).isFalse();
+        });
+    }
+
+    @Test
+    @DisplayName("작성자가 탈퇴했으면 '탈퇴한 회원' 닉네임과 기본 프로필 이미지를 반환한다.")
+    void getFeed_inactiveAuthor_returnsWithdrawnNicknameAndDefaultProfileImage() {
+        // given
+        Long authorId = insertMember("writer", zoneId, "INACTIVE");
+        updateProfileImage(authorId, validImageUrl("png"));
+        insertPost(authorId, zoneId, "ACTIVE", NOW.minusHours(1));
+
+        // when
+        PostFeedResponse response = postService.getFeed(memberId, zoneId, null, 20);
+
+        // then
+        assertThat(response.posts()).singleElement().satisfies(item -> {
+            assertThat(item.authorNickname()).isEqualTo("탈퇴한 회원");
+            assertThat(item.authorProfileImageUrl()).isEqualTo("/images/default-profile.png");
+        });
+    }
+
+    @Test
+    @DisplayName("현재 Zone에 게시글이 없으면 빈 목록과 hasNext=false를 반환한다.")
+    void getFeed_noPost_returnsEmptyPosts() {
+        // when
+        PostFeedResponse response = postService.getFeed(memberId, zoneId, null, 20);
+
+        // then
+        assertThat(response.posts()).isEmpty();
+        assertThat(response.hasNext()).isFalse();
+        assertThat(response.nextCursor()).isNull();
+    }
+
+    @Test
+    @DisplayName("size가 최댓값 50이면 정상 조회된다.")
+    void getFeed_maxSize_returnsPosts() {
+        // given
+        insertPost(memberId, zoneId, "ACTIVE", NOW.minusHours(1));
+
+        // when
+        PostFeedResponse response = postService.getFeed(memberId, zoneId, null, 50);
+
+        // then
+        assertThat(response.posts()).hasSize(1);
+    }
+
+    // ===================== getFeed - 실패 =====================
+
+    @Test
+    @DisplayName("size가 0이면 INVALID_REQUEST 예외가 발생한다.")
+    void getFeed_zeroSize_throwsInvalidRequest() {
+        // when & then
+        assertThatThrownBy(() -> postService.getFeed(memberId, zoneId, null, 0))
+                .isInstanceOf(CoreException.class)
+                .extracting(e -> ((CoreException) e).getErrorCode())
+                .isEqualTo(CommonError.INVALID_REQUEST);
+    }
+
+    @Test
+    @DisplayName("size가 50을 초과하면 INVALID_REQUEST 예외가 발생한다.")
+    void getFeed_sizeOverMax_throwsInvalidRequest() {
+        // when & then
+        assertThatThrownBy(() -> postService.getFeed(memberId, zoneId, null, 51))
+                .isInstanceOf(CoreException.class)
+                .extracting(e -> ((CoreException) e).getErrorCode())
+                .isEqualTo(CommonError.INVALID_REQUEST);
     }
 
     // ===================== getPost - 성공 =====================
