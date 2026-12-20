@@ -25,4 +25,8 @@ public interface PostMapper {
     List<String> findImageUrlsByPostId(@Param("postId") Long postId);
 
     int updateStatus(Post post);
+
+    int updateContent(Post post);
+
+    void deleteImagesByPostId(@Param("postId") Long postId);
 }

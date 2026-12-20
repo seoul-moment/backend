@@ -4,6 +4,7 @@ import com.momentseoul.momentseoul.auth.util.LoginMemberId;
 import com.momentseoul.momentseoul.global.response.ApiResponse;
 import com.momentseoul.momentseoul.global.swagger.post.PostControllerDoc;
 import com.momentseoul.momentseoul.post.controller.dto.request.PostCreateRequest;
+import com.momentseoul.momentseoul.post.controller.dto.request.PostUpdateRequest;
 import com.momentseoul.momentseoul.post.controller.dto.response.PostAvailabilityResponse;
 import com.momentseoul.momentseoul.post.controller.dto.response.PostCreateResponse;
 import com.momentseoul.momentseoul.post.controller.dto.response.PostDetailResponse;
@@ -14,6 +15,7 @@ import com.momentseoul.momentseoul.zone.resolver.CurrentZone;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -62,6 +64,18 @@ public class PostController implements PostControllerDoc {
             @PathVariable Long postId
     ) {
         return ApiResponse.success(postService.getPost(memberId, zone.getZoneId(), zone.getZoneName(), postId));
+    }
+
+    @Override
+    @PatchMapping("/{postId}")
+    public ApiResponse<Void> updatePost(
+            @LoginMemberId Long memberId,
+            @CurrentZone Zone zone,
+            @PathVariable Long postId,
+            @RequestBody PostUpdateRequest request
+    ) {
+        postService.updatePost(memberId, zone.getZoneId(), postId, request.content(), request.imageUrls());
+        return ApiResponse.success();
     }
 
     @Override

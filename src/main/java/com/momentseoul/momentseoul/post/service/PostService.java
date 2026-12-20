@@ -117,6 +117,36 @@ public class PostService {
         return PostDetailResponse.of(post, zoneName, author, imageUrls, likeCount, liked, memberId, clock.getZone());
     }
 
+    // ===================== 게시글 수정 =====================
+
+    @Transactional
+    public void updatePost(Long memberId, Long zoneId, Long postId, String content, List<String> imageUrls) {
+        List<String> urls = (imageUrls == null) ? List.of() : imageUrls;
+
+        // 1. 게시글 조회 → 없거나 삭제된 글이면 404
+        Post post = postMapper.findById(postId)
+                .orElseThrow(() -> new CoreException(PostError.NOT_FOUND));
+
+        // 2. 작성자 본인·현재 위치 Zone·본문 검증 후 본문과 수정 일시 변경 (Domain)
+        post.update(memberId, zoneId, content);
+
+        // 3. 이미지 개수 검증 및 우리 저장소 URL인지 검증
+        Post.validateImageCount(urls.size());
+        urls.forEach(imageUrlValidator::validate);
+
+        // 4. 변경된 본문과 수정 일시를 DB에 반영 (작성 위치·Zone·resident_type은 변경하지 않음)
+        postMapper.updateContent(post);
+
+        // 5. 이미지 목록 전체 교체 (기존 이미지 삭제 후 요청 순서대로 다시 저장)
+        postMapper.deleteImagesByPostId(postId);
+        if (!urls.isEmpty()) {
+            List<PostImage> images = IntStream.range(0, urls.size())
+                    .mapToObj(i -> PostImage.create(postId, urls.get(i), i))
+                    .toList();
+            postMapper.saveImages(images);
+        }
+    }
+
     // ===================== 게시글 삭제 =====================
 
     @Transactional

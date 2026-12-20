@@ -17,6 +17,7 @@ import java.sql.PreparedStatement;
 import java.sql.Statement;
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -266,6 +267,75 @@ class PostMapperTest {
                 "SELECT updated_at FROM post WHERE post_id = ?", LocalDateTime.class, postId);
         assertThat(status).isEqualTo("DELETED");
         assertThat(updatedAt).isAfter(createdAt);
+    }
+
+    // ===================== updateContent =====================
+
+    @Test
+    @DisplayName("수정한 게시글의 본문을 저장하면 DB의 content와 updated_at이 갱신되고 작성 위치와 resident_type은 유지된다.")
+    void updateContent_updatedPost_persistsContentAndUpdatedAt() {
+        // given
+        LocalDateTime createdAt = LocalDateTime.of(2026, 12, 17, 10, 0);
+        Long postId = insertPost(memberId, zoneId, "ACTIVE", createdAt);
+        Post post = postMapper.findById(postId).orElseThrow();
+        post.update(memberId, zoneId, "수정된 본문");
+
+        // when
+        int updated = postMapper.updateContent(post);
+
+        // then
+        assertThat(updated).isEqualTo(1);
+        Map<String, Object> saved = jdbcTemplate.queryForMap(
+                "SELECT content, updated_at, zone_id, latitude, longitude, resident_type, created_at FROM post WHERE post_id = ?",
+                postId
+        );
+        assertThat(saved.get("content")).isEqualTo("수정된 본문");
+        assertThat((LocalDateTime) saved.get("updated_at")).isAfter(createdAt);
+        assertThat(saved.get("zone_id")).isEqualTo(zoneId);
+        assertThat(saved.get("latitude")).isEqualTo(37.4979);
+        assertThat(saved.get("longitude")).isEqualTo(127.0276);
+        assertThat(saved.get("resident_type")).isEqualTo("RESIDENT");
+        assertThat(saved.get("created_at")).isEqualTo(createdAt);
+    }
+
+    @Test
+    @DisplayName("삭제된 게시글의 본문 수정을 저장하면 갱신되지 않는다.")
+    void updateContent_deletedPost_doesNotUpdate() {
+        // given
+        Long postId = insertPost(memberId, zoneId, "ACTIVE", LocalDateTime.of(2026, 12, 17, 10, 0));
+        Post post = postMapper.findById(postId).orElseThrow();
+        post.update(memberId, zoneId, "수정된 본문");
+        jdbcTemplate.update("UPDATE post SET status = 'DELETED' WHERE post_id = ?", postId);
+
+        // when
+        int updated = postMapper.updateContent(post);
+
+        // then
+        assertThat(updated).isZero();
+        String content = jdbcTemplate.queryForObject(
+                "SELECT content FROM post WHERE post_id = ?", String.class, postId);
+        assertThat(content).isEqualTo("게시글 본문");
+    }
+
+    // ===================== deleteImagesByPostId =====================
+
+    @Test
+    @DisplayName("게시글의 이미지를 일괄 삭제하면 해당 게시글의 이미지만 삭제된다.")
+    void deleteImagesByPostId_postWithImages_deletesOnlyTargetPostImages() {
+        // given
+        Long postId = insertPost(memberId, zoneId, "ACTIVE", LocalDateTime.of(2026, 12, 15, 10, 0));
+        Long otherPostId = insertPost(memberId, otherZoneId, "ACTIVE", LocalDateTime.of(2026, 12, 15, 11, 0));
+        insertImage(postId, "https://storage.test/bucket/a.jpg", 0);
+        insertImage(postId, "https://storage.test/bucket/b.jpg", 1);
+        insertImage(otherPostId, "https://storage.test/bucket/other.jpg", 0);
+
+        // when
+        postMapper.deleteImagesByPostId(postId);
+
+        // then
+        assertThat(postMapper.findImageUrlsByPostId(postId)).isEmpty();
+        assertThat(postMapper.findImageUrlsByPostId(otherPostId))
+                .containsExactly("https://storage.test/bucket/other.jpg");
     }
 
     // ===================== 테스트 데이터 헬퍼 =====================
