@@ -40,7 +40,7 @@ class PostLikeTest {
     void create_deletedPost_throwsNotFound() {
         // given
         Post post = createPersistedPost();
-        post.delete(WRITER_ID);
+        post.delete(WRITER_ID, POST_ZONE_ID);
 
         // when & then
         assertThatThrownBy(() -> PostLike.create(post, MEMBER_ID, POST_ZONE_ID))
