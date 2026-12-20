@@ -435,6 +435,166 @@ class MemberServiceTest {
                 .isEqualTo(MemberError.INVALID_MEMBER_INFO);
     }
 
+    @Test
+    @DisplayName("유효한 새 닉네임으로 변경하면 DB의 닉네임과 수정 일시가 갱신된다.")
+    void changeNickname_validNewNickname_updatesNicknameInDb() {
+        // given
+        Long memberId = insertMember("user@example.com", "기존닉네임");
+        LocalDateTime pastTime = LocalDateTime.of(2025, 1, 1, 0, 0);
+        jdbcTemplate.update("UPDATE member SET updated_at = ? WHERE member_id = ?", pastTime, memberId);
+
+        // when
+        memberService.changeNickname(memberId, "새로운닉네임");
+
+        // then
+        Map<String, Object> saved = jdbcTemplate.queryForMap(
+                "SELECT nickname, updated_at FROM member WHERE member_id = ?",
+                memberId
+        );
+        assertThat(saved.get("nickname")).isEqualTo("새로운닉네임");
+        assertThat((LocalDateTime) saved.get("updated_at")).isAfter(pastTime);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"가나", "열글자닉네임입니다요"})
+    @DisplayName("닉네임 길이 경계값(2자, 10자)으로 변경하면 DB에 정상 반영된다.")
+    void changeNickname_boundaryLengthNicknames_updatesNicknameInDb(String boundaryNickname) {
+        // given
+        Long memberId = insertMember("user@example.com", "기존닉네임");
+
+        // when
+        memberService.changeNickname(memberId, boundaryNickname);
+
+        // then
+        String savedNickname = jdbcTemplate.queryForObject(
+                "SELECT nickname FROM member WHERE member_id = ?",
+                String.class,
+                memberId
+        );
+        assertThat(savedNickname).isEqualTo(boundaryNickname);
+    }
+
+    @Test
+    @DisplayName("본인의 현재 닉네임과 동일한 닉네임으로 변경 요청해도 중복 예외 없이 성공한다.")
+    void changeNickname_sameAsCurrentNickname_succeedsAndKeepsNickname() {
+        // given
+        Long memberId = insertMember("user@example.com", "내닉네임");
+
+        // when
+        memberService.changeNickname(memberId, "내닉네임");
+
+        // then
+        String savedNickname = jdbcTemplate.queryForObject(
+                "SELECT nickname FROM member WHERE member_id = ?",
+                String.class,
+                memberId
+        );
+        assertThat(savedNickname).isEqualTo("내닉네임");
+    }
+
+    @Test
+    @DisplayName("탈퇴하여 익명화된 회원의 이전 닉네임으로는 정상 변경할 수 있다.")
+    void changeNickname_withdrawnMemberOriginalNickname_succeeds() {
+        // given
+        Long withdrawnId = insertMember("withdrawn@example.com", "예전닉네임");
+        jdbcTemplate.update(
+                "UPDATE member SET email = ?, nickname = ?, status = 'INACTIVE', deleted_at = NOW() WHERE member_id = ?",
+                "withdrawn_" + withdrawnId, "withdrawn_" + withdrawnId, withdrawnId
+        );
+        Long activeMemberId = insertMember("active@example.com", "현재닉네임");
+
+        // when
+        memberService.changeNickname(activeMemberId, "예전닉네임");
+
+        // then
+        String savedNickname = jdbcTemplate.queryForObject(
+                "SELECT nickname FROM member WHERE member_id = ?",
+                String.class,
+                activeMemberId
+        );
+        assertThat(savedNickname).isEqualTo("예전닉네임");
+    }
+
+    @ParameterizedTest
+    @NullAndEmptySource
+    @ValueSource(strings = {"가", "열한글자닉네임입니다요", "공백 포함", " 앞공백", "뒤공백 ", "탭\t포함"})
+    @DisplayName("닉네임이 2~10자 범위를 벗어나거나 공백을 포함하면 변경 시 INVALID_NICKNAME 예외가 발생하고 기존 닉네임이 유지된다.")
+    void changeNickname_invalidNicknameFormat_throwsInvalidNickname(String invalidNickname) {
+        // given
+        Long memberId = insertMember("user@example.com", "기존닉네임");
+
+        // when & then
+        assertThatThrownBy(() -> memberService.changeNickname(memberId, invalidNickname))
+                .isInstanceOf(CoreException.class)
+                .extracting(e -> ((CoreException) e).getErrorCode())
+                .isEqualTo(MemberError.INVALID_NICKNAME);
+
+        String savedNickname = jdbcTemplate.queryForObject(
+                "SELECT nickname FROM member WHERE member_id = ?",
+                String.class,
+                memberId
+        );
+        assertThat(savedNickname).isEqualTo("기존닉네임");
+    }
+
+    @Test
+    @DisplayName("다른 회원이 이미 사용 중인 닉네임으로 변경하면 DUPLICATE_NICKNAME 예외가 발생하고 기존 닉네임이 유지된다.")
+    void changeNickname_duplicateWithOtherMember_throwsDuplicateNickname() {
+        // given
+        Long memberId = insertMember("me@example.com", "내닉네임");
+        insertMember("other@example.com", "다른유저");
+
+        // when & then
+        assertThatThrownBy(() -> memberService.changeNickname(memberId, "다른유저"))
+                .isInstanceOf(CoreException.class)
+                .extracting(e -> ((CoreException) e).getErrorCode())
+                .isEqualTo(MemberError.DUPLICATE_NICKNAME);
+
+        String savedNickname = jdbcTemplate.queryForObject(
+                "SELECT nickname FROM member WHERE member_id = ?",
+                String.class,
+                memberId
+        );
+        assertThat(savedNickname).isEqualTo("내닉네임");
+    }
+
+    @Test
+    @DisplayName("존재하지 않는 회원의 닉네임을 변경하면 NOT_FOUND 예외가 발생한다.")
+    void changeNickname_nonExistingMember_throwsNotFound() {
+        // given
+        Long nonExistingMemberId = 999L;
+
+        // when & then
+        assertThatThrownBy(() -> memberService.changeNickname(nonExistingMemberId, "새닉네임"))
+                .isInstanceOf(CoreException.class)
+                .extracting(e -> ((CoreException) e).getErrorCode())
+                .isEqualTo(MemberError.NOT_FOUND);
+    }
+
+    @Test
+    @DisplayName("탈퇴한(INACTIVE) 회원이 닉네임을 변경하면 INACTIVE_MEMBER 예외가 발생하고 기존 닉네임이 유지된다.")
+    void changeNickname_inactiveMember_throwsInactiveMember() {
+        // given
+        Long memberId = insertMember("inactive@example.com", "탈퇴유저");
+        jdbcTemplate.update(
+                "UPDATE member SET email = ?, nickname = ?, status = 'INACTIVE', deleted_at = NOW() WHERE member_id = ?",
+                "withdrawn_" + memberId, "withdrawn_" + memberId, memberId
+        );
+
+        // when & then
+        assertThatThrownBy(() -> memberService.changeNickname(memberId, "새닉네임"))
+                .isInstanceOf(CoreException.class)
+                .extracting(e -> ((CoreException) e).getErrorCode())
+                .isEqualTo(MemberError.INACTIVE_MEMBER);
+
+        String savedNickname = jdbcTemplate.queryForObject(
+                "SELECT nickname FROM member WHERE member_id = ?",
+                String.class,
+                memberId
+        );
+        assertThat(savedNickname).isEqualTo("withdrawn_" + memberId);
+    }
+
     private CurrentLocation insertGangnamLocation() {
         insertGangnamZone();
         Zone gangnamZone = zoneService.verifyZone(GANGNAM_LAT, GANGNAM_LNG);
