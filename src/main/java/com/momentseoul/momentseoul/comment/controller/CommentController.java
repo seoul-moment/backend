@@ -1,0 +1,42 @@
+package com.momentseoul.momentseoul.comment.controller;
+
+import com.momentseoul.momentseoul.auth.util.LoginMemberId;
+import com.momentseoul.momentseoul.comment.controller.dto.request.CommentCreateRequest;
+import com.momentseoul.momentseoul.comment.controller.dto.response.CommentCreateResponse;
+import com.momentseoul.momentseoul.comment.service.CommentService;
+import com.momentseoul.momentseoul.global.response.ApiResponse;
+import com.momentseoul.momentseoul.global.swagger.comment.CommentControllerDoc;
+import com.momentseoul.momentseoul.zone.domain.Zone;
+import com.momentseoul.momentseoul.zone.resolver.CurrentZone;
+import lombok.RequiredArgsConstructor;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+@RestController
+@RequestMapping("/api/v1/posts/{postId}/comments")
+@RequiredArgsConstructor
+public class CommentController implements CommentControllerDoc {
+
+    private final CommentService commentService;
+
+    @Override
+    @PostMapping
+    public ApiResponse<CommentCreateResponse> createComment(
+            @LoginMemberId Long memberId,
+            @CurrentZone Zone zone,
+            @PathVariable Long postId,
+            @RequestBody CommentCreateRequest request
+    ) {
+        Long commentId = commentService.createComment(
+                memberId,
+                zone.getZoneId(),
+                postId,
+                request.parentCommentId(),
+                request.content()
+        );
+        return ApiResponse.success(CommentCreateResponse.of(commentId));
+    }
+}
