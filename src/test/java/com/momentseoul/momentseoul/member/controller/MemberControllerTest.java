@@ -2,6 +2,7 @@ package com.momentseoul.momentseoul.member.controller;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -9,6 +10,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.momentseoul.momentseoul.auth.util.JwtTokenProvider;
 import com.momentseoul.momentseoul.global.error.CommonError;
 import com.momentseoul.momentseoul.member.controller.dto.request.MemberSignUpRequest;
+import com.momentseoul.momentseoul.member.controller.dto.request.NicknameChangeRequest;
 import com.momentseoul.momentseoul.member.domain.Gender;
 import com.momentseoul.momentseoul.member.exception.MemberError;
 import com.momentseoul.momentseoul.support.ApiTest;
@@ -588,6 +590,215 @@ class MemberControllerTest {
                 .andExpect(jsonPath("$.paths['/api/v1/members'].post.responses['400'].content['application/json'].examples['Z_002'].value.error.code").value(ZoneError.INVALID_COORDINATE.getCode()))
                 .andExpect(jsonPath("$.paths['/api/v1/members'].post.responses['400'].content['application/json'].examples['G_002'].value.error.code").value(CommonError.INVALID_REQUEST.getCode()))
                 .andExpect(jsonPath("$.paths['/api/v1/members'].post.responses['403'].content['application/json'].examples['Z_003'].value.error.code").value(ZoneError.OUT_OF_SERVICE_AREA.getCode()));
+    }
+
+    @Test
+    @DisplayName("로그인한 회원이 유효한 새 닉네임으로 변경 요청하면 200 OK를 반환하고 DB에 변경된 닉네임이 저장된다.")
+    void changeNickname_validRequest_returns200AndUpdatesNicknameInDb() throws Exception {
+        // given
+        Long memberId = insertMember("user@example.com", "기존닉네임");
+        String accessToken = jwtTokenProvider.issueAccessToken(memberId);
+        String body = toJson(new NicknameChangeRequest("새모먼트서울"));
+
+        // when
+        mockMvc.perform(patch("/api/v1/members/me/nickname")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.result").value("SUCCESS"))
+                .andExpect(jsonPath("$.error").doesNotExist());
+
+        // then
+        String savedNickname = jdbcTemplate.queryForObject(
+                "SELECT nickname FROM member WHERE member_id = ?",
+                String.class,
+                memberId
+        );
+        assertThat(savedNickname).isEqualTo("새모먼트서울");
+    }
+
+    @Test
+    @DisplayName("로그인한 회원이 본인의 현재 닉네임과 동일한 닉네임으로 변경 요청하면 200 OK를 반환하고 닉네임을 유지한다.")
+    void changeNickname_sameAsCurrentNickname_returns200() throws Exception {
+        // given
+        Long memberId = insertMember("user@example.com", "내닉네임");
+        String accessToken = jwtTokenProvider.issueAccessToken(memberId);
+        String body = toJson(new NicknameChangeRequest("내닉네임"));
+
+        // when
+        mockMvc.perform(patch("/api/v1/members/me/nickname")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.result").value("SUCCESS"))
+                .andExpect(jsonPath("$.error").doesNotExist());
+
+        // then
+        String savedNickname = jdbcTemplate.queryForObject(
+                "SELECT nickname FROM member WHERE member_id = ?",
+                String.class,
+                memberId
+        );
+        assertThat(savedNickname).isEqualTo("내닉네임");
+    }
+
+    @Test
+    @DisplayName("인증 토큰 없이 닉네임 변경을 요청하면 401 상태와 UNAUTHORIZED 에러를 반환한다.")
+    void changeNickname_withoutToken_returns401Unauthorized() throws Exception {
+        // given
+        String body = toJson(new NicknameChangeRequest("새모먼트서울"));
+
+        // when & then
+        mockMvc.perform(patch("/api/v1/members/me/nickname")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.result").value("ERROR"))
+                .andExpect(jsonPath("$.error.code").value(CommonError.UNAUTHORIZED.getCode()));
+    }
+
+    @Test
+    @DisplayName("유효하지 않은 Bearer 토큰으로 닉네임 변경을 요청하면 401 상태와 UNAUTHORIZED 에러를 반환한다.")
+    void changeNickname_withInvalidToken_returns401Unauthorized() throws Exception {
+        // given
+        String body = toJson(new NicknameChangeRequest("새모먼트서울"));
+
+        // when & then
+        mockMvc.perform(patch("/api/v1/members/me/nickname")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer invalid-token")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.result").value("ERROR"))
+                .andExpect(jsonPath("$.error.code").value(CommonError.UNAUTHORIZED.getCode()));
+    }
+
+    @Test
+    @DisplayName("규칙에 맞지 않는 닉네임으로 변경을 요청하면 400 상태와 INVALID_NICKNAME 에러를 반환하고 DB는 변경되지 않는다.")
+    void changeNickname_invalidNickname_returns400InvalidNickname() throws Exception {
+        // given
+        Long memberId = insertMember("user@example.com", "기존닉네임");
+        String accessToken = jwtTokenProvider.issueAccessToken(memberId);
+        String body = toJson(new NicknameChangeRequest("공백 포함"));
+
+        // when & then
+        mockMvc.perform(patch("/api/v1/members/me/nickname")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.result").value("ERROR"))
+                .andExpect(jsonPath("$.error.code").value(MemberError.INVALID_NICKNAME.getCode()))
+                .andExpect(jsonPath("$.error.message").value(MemberError.INVALID_NICKNAME.getMessage()));
+
+        String savedNickname = jdbcTemplate.queryForObject(
+                "SELECT nickname FROM member WHERE member_id = ?",
+                String.class,
+                memberId
+        );
+        assertThat(savedNickname).isEqualTo("기존닉네임");
+    }
+
+    @Test
+    @DisplayName("다른 회원이 이미 사용 중인 닉네임으로 변경을 요청하면 400 상태와 DUPLICATE_NICKNAME 에러를 반환하고 DB는 변경되지 않는다.")
+    void changeNickname_duplicateNickname_returns400DuplicateNickname() throws Exception {
+        // given
+        Long memberId = insertMember("me@example.com", "내닉네임");
+        insertMember("other@example.com", "다른유저");
+        String accessToken = jwtTokenProvider.issueAccessToken(memberId);
+        String body = toJson(new NicknameChangeRequest("다른유저"));
+
+        // when & then
+        mockMvc.perform(patch("/api/v1/members/me/nickname")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.result").value("ERROR"))
+                .andExpect(jsonPath("$.error.code").value(MemberError.DUPLICATE_NICKNAME.getCode()))
+                .andExpect(jsonPath("$.error.message").value(MemberError.DUPLICATE_NICKNAME.getMessage()));
+
+        String savedNickname = jdbcTemplate.queryForObject(
+                "SELECT nickname FROM member WHERE member_id = ?",
+                String.class,
+                memberId
+        );
+        assertThat(savedNickname).isEqualTo("내닉네임");
+    }
+
+    @Test
+    @DisplayName("존재하지 않는 회원의 토큰으로 닉네임 변경을 요청하면 404 상태와 NOT_FOUND 에러를 반환한다.")
+    void changeNickname_nonExistingMember_returns404NotFound() throws Exception {
+        // given
+        String accessToken = jwtTokenProvider.issueAccessToken(999L);
+        String body = toJson(new NicknameChangeRequest("새모먼트서울"));
+
+        // when & then
+        mockMvc.perform(patch("/api/v1/members/me/nickname")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.result").value("ERROR"))
+                .andExpect(jsonPath("$.error.code").value(MemberError.NOT_FOUND.getCode()));
+    }
+
+    @Test
+    @DisplayName("탈퇴한 회원의 토큰으로 닉네임 변경을 요청하면 400 상태와 INACTIVE_MEMBER 에러를 반환한다.")
+    void changeNickname_inactiveMember_returns400InactiveMember() throws Exception {
+        // given
+        Long memberId = insertMember("inactive@example.com", "탈퇴유저");
+        jdbcTemplate.update(
+                "UPDATE member SET email = ?, nickname = ?, status = 'INACTIVE', deleted_at = NOW() WHERE member_id = ?",
+                "withdrawn_" + memberId, "withdrawn_" + memberId, memberId
+        );
+        String accessToken = jwtTokenProvider.issueAccessToken(memberId);
+        String body = toJson(new NicknameChangeRequest("새모먼트서울"));
+
+        // when & then
+        mockMvc.perform(patch("/api/v1/members/me/nickname")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.result").value("ERROR"))
+                .andExpect(jsonPath("$.error.code").value(MemberError.INACTIVE_MEMBER.getCode()));
+    }
+
+    @Test
+    @DisplayName("요청 본문 없이 닉네임 변경을 요청하면 400 상태와 INVALID_REQUEST 에러를 반환한다.")
+    void changeNickname_missingBody_returns400InvalidRequest() throws Exception {
+        // given
+        Long memberId = insertMember("user@example.com", "기존닉네임");
+        String accessToken = jwtTokenProvider.issueAccessToken(memberId);
+
+        // when & then
+        mockMvc.perform(patch("/api/v1/members/me/nickname")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
+                        .contentType(MediaType.APPLICATION_JSON))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.result").value("ERROR"))
+                .andExpect(jsonPath("$.error.code").value(CommonError.INVALID_REQUEST.getCode()));
+    }
+
+    @Test
+    @DisplayName("OpenAPI 명세(/v3/api-docs)에 닉네임 변경 API가 Members 태그와 전역 JWT 인증, 에러 예시로 문서화된다.")
+    void apiDocs_includesChangeNicknameEndpoint() throws Exception {
+        // given & when & then
+        mockMvc.perform(get("/v3/api-docs"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.paths['/api/v1/members/me/nickname'].patch.tags[0]").value("Members"))
+                .andExpect(jsonPath("$.paths['/api/v1/members/me/nickname'].patch.summary").value("닉네임 변경"))
+                .andExpect(jsonPath("$.paths['/api/v1/members/me/nickname'].patch.security").doesNotExist())
+                .andExpect(jsonPath("$.paths['/api/v1/members/me/nickname'].patch.responses['200'].content['application/json']").exists())
+                .andExpect(jsonPath("$.paths['/api/v1/members/me/nickname'].patch.responses['400'].content['application/json'].examples['M_003'].value.error.code").value(MemberError.INVALID_NICKNAME.getCode()))
+                .andExpect(jsonPath("$.paths['/api/v1/members/me/nickname'].patch.responses['400'].content['application/json'].examples['M_004'].value.error.code").value(MemberError.DUPLICATE_NICKNAME.getCode()))
+                .andExpect(jsonPath("$.paths['/api/v1/members/me/nickname'].patch.responses['400'].content['application/json'].examples['M_009'].value.error.code").value(MemberError.INACTIVE_MEMBER.getCode()))
+                .andExpect(jsonPath("$.paths['/api/v1/members/me/nickname'].patch.responses['400'].content['application/json'].examples['G_002'].value.error.code").value(CommonError.INVALID_REQUEST.getCode()))
+                .andExpect(jsonPath("$.paths['/api/v1/members/me/nickname'].patch.responses['401'].content['application/json'].examples['G_004'].value.error.code").value(CommonError.UNAUTHORIZED.getCode()))
+                .andExpect(jsonPath("$.paths['/api/v1/members/me/nickname'].patch.responses['404'].content['application/json'].examples['M_008'].value.error.code").value(MemberError.NOT_FOUND.getCode()));
     }
 
     private String toJson(Object value) {
