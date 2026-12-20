@@ -12,6 +12,7 @@ import com.momentseoul.momentseoul.zone.domain.Zone;
 import com.momentseoul.momentseoul.zone.resolver.CurrentLocation;
 import com.momentseoul.momentseoul.zone.resolver.CurrentZone;
 import lombok.RequiredArgsConstructor;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -61,5 +62,16 @@ public class PostController implements PostControllerDoc {
             @PathVariable Long postId
     ) {
         return ApiResponse.success(postService.getPost(memberId, zone.getZoneId(), zone.getZoneName(), postId));
+    }
+
+    @Override
+    @DeleteMapping("/{postId}")
+    public ApiResponse<Void> deletePost(
+            @LoginMemberId Long memberId,
+            @CurrentZone Zone zone,
+            @PathVariable Long postId
+    ) {
+        postService.deletePost(memberId, zone.getZoneId(), postId);
+        return ApiResponse.success();
     }
 }

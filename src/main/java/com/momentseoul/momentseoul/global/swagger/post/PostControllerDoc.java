@@ -91,4 +91,28 @@ public interface PostControllerDoc {
             @Parameter(hidden = true) Zone zone,
             @Parameter(description = "게시글 ID", example = "1") Long postId
     );
+
+    @Operation(
+            summary = "게시글 삭제",
+            description = "작성자 본인이 현재 위치 Zone에 속한 게시글을 삭제합니다. "
+                    + "요청자가 작성자가 아니거나 현재 위치 Zone과 게시글의 Zone이 다르면 삭제할 수 없으며 "
+                    + "게시글과 해당 게시글의 모든 댓글이 함께 삭제(soft delete)됩니다."
+    )
+    @Parameters({
+            @Parameter(in = ParameterIn.HEADER, name = "X-Latitude", required = true,
+                    description = "현재 위치 위도", example = "37.4979", schema = @Schema(type = "number")),
+            @Parameter(in = ParameterIn.HEADER, name = "X-Longitude", required = true,
+                    description = "현재 위치 경도", example = "127.0276", schema = @Schema(type = "number"))
+    })
+    @ApiResponse(responseCode = "200", description = "게시글 삭제 성공")
+    @ApiErrorCodes(
+            post = {PostError.NOT_FOUND, PostError.NOT_POST_OWNER, PostError.ZONE_MISMATCH},
+            zone = {ZoneError.MISSING_LOCATION_HEADER, ZoneError.INVALID_COORDINATE, ZoneError.OUT_OF_SERVICE_AREA},
+            common = {CommonError.UNAUTHORIZED}
+    )
+    com.momentseoul.momentseoul.global.response.ApiResponse<Void> deletePost(
+            @Parameter(hidden = true) Long memberId,
+            @Parameter(hidden = true) Zone zone,
+            @Parameter(description = "게시글 ID", example = "1") Long postId
+    );
 }
