@@ -18,8 +18,11 @@ import com.momentseoul.momentseoul.global.error.CommonError;
 import com.momentseoul.momentseoul.global.response.ApiResponse;
 import com.momentseoul.momentseoul.support.ApiTest;
 import java.nio.charset.StandardCharsets;
+import java.sql.PreparedStatement;
+import java.sql.Statement;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.LocalDateTime;
 import java.util.Map;
 import javax.crypto.spec.SecretKeySpec;
 import lombok.RequiredArgsConstructor;
@@ -29,6 +32,9 @@ import org.springframework.boot.micrometer.metrics.test.autoconfigure.AutoConfig
 import org.springframework.context.annotation.Import;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.support.GeneratedKeyHolder;
+import org.springframework.jdbc.support.KeyHolder;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.oauth2.jose.jws.MacAlgorithm;
 import org.springframework.security.oauth2.jwt.JwsHeader;
@@ -52,19 +58,21 @@ class SecurityConfigTest {
     private final JwtTokenProvider jwtTokenProvider;
     private final JwtEncoder jwtEncoder;
     private final AccessTokenBlacklistRepository blacklistRepository;
+    private final JdbcTemplate jdbcTemplate;
 
     @Test
     @DisplayName("유효한 Access Token으로 보호 경로에 요청하면 인증에 성공하고 @LoginMemberId에 회원 ID가 주입된다.")
     void protectedEndpoint_validAccessToken_succeedsWithLoginMemberId() throws Exception {
         // given
-        String accessToken = jwtTokenProvider.issueAccessToken(77L);
+        Long memberId = insertActiveMember();
+        String accessToken = jwtTokenProvider.issueAccessToken(memberId);
 
         // when & then
         mockMvc.perform(get("/api/v1/members/me")
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.result").value("SUCCESS"))
-                .andExpect(jsonPath("$.data.memberId").value(77));
+                .andExpect(jsonPath("$.data.memberId").value(memberId));
     }
 
     @Test
@@ -438,13 +446,31 @@ class SecurityConfigTest {
                 .andExpect(jsonPath("$.error.code").value(CommonError.UNAUTHORIZED.getCode()));
     }
 
+    private Long insertActiveMember() {
+        LocalDateTime now = LocalDateTime.now();
+        String sql = """
+                INSERT INTO member (email, nickname, password, profile_image_url, birth_date, gender,
+                                    zone_id, status, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, NULL, 'ACTIVE', ?, ?)
+                """;
+        KeyHolder keyHolder = new GeneratedKeyHolder();
+        jdbcTemplate.update(connection -> {
+            PreparedStatement ps = connection.prepareStatement(sql, Statement.RETURN_GENERATED_KEYS);
+            ps.setString(1, "security-me@example.com");
+            ps.setString(2, "보안조회");
+            ps.setString(3, "$2a$10$encodedPassword");
+            ps.setString(4, "/images/default-profile.png");
+            ps.setString(5, "1998-05-10");
+            ps.setString(6, "MALE");
+            ps.setObject(7, now);
+            ps.setObject(8, now);
+            return ps;
+        }, keyHolder);
+        return keyHolder.getKey().longValue();
+    }
+
     @RestController
     static class TestSecurityController {
-
-        @GetMapping("/api/v1/members/me")
-        ApiResponse<Map<String, Object>> me(@LoginMemberId Long memberId) {
-            return ApiResponse.success(Map.of("memberId", memberId));
-        }
 
         @PreAuthorize("hasRole('ADMIN')")
         @GetMapping("/api/v1/admin/only")
