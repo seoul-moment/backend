@@ -49,4 +49,17 @@
         WHERE post_id = #{postId}
     </update>
 
+    <update id="updateContent">
+        UPDATE post
+        SET content = #{content},
+        updated_at = #{updatedAt}
+        WHERE post_id = #{postId}
+        AND status = 'ACTIVE'
+    </update>
+
+    <delete id="deleteImagesByPostId">
+        DELETE FROM post_image
+        WHERE post_id = #{postId}
+    </delete>
+
 </mapper>
