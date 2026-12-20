@@ -2,6 +2,7 @@ package com.momentseoul.momentseoul.member.controller;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.nullValue;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -15,6 +16,7 @@ import com.momentseoul.momentseoul.global.config.StorageProperties;
 import com.momentseoul.momentseoul.global.error.CommonError;
 import com.momentseoul.momentseoul.image.exception.ImageError;
 import com.momentseoul.momentseoul.member.controller.dto.request.MemberSignUpRequest;
+import com.momentseoul.momentseoul.member.controller.dto.request.MemberWithdrawRequest;
 import com.momentseoul.momentseoul.member.controller.dto.request.NicknameChangeRequest;
 import com.momentseoul.momentseoul.member.controller.dto.request.PasswordChangeRequest;
 import com.momentseoul.momentseoul.member.controller.dto.request.ProfileImageUpdateRequest;
@@ -1402,6 +1404,309 @@ class MemberControllerTest {
                 .andExpect(jsonPath("$.paths['/api/v1/members/me/profile-image'].patch.responses['404'].content['application/json'].examples['M_008'].value.error.code").value(MemberError.NOT_FOUND.getCode()));
     }
 
+    @Test
+    @DisplayName("로그인한 회원이 올바른 비밀번호로 탈퇴하면 200 OK를 반환하고 DB 익명화·좋아요 삭제와 Redis 토큰 무효화가 반영된다.")
+    void withdraw_validPassword_returns200AndReflectsDbAndRedis() throws Exception {
+        // given
+        loadZoneData();
+        Long gangnamZoneId = findZoneId("강남구");
+        Long memberId = insertMemberWithRawPassword("withdraw@example.com", "탈퇴유저", "password1234");
+        Long otherMemberId = insertMemberWithRawPassword("other@example.com", "다른유저", "password1234");
+        Long ownPostId = insertPost(memberId, gangnamZoneId);
+        Long otherPostId = insertPost(otherMemberId, gangnamZoneId);
+        insertPostLike(ownPostId, memberId);
+        insertPostLike(otherPostId, memberId);
+        insertPostLike(ownPostId, otherMemberId);
+
+        JsonNode tokens = login("withdraw@example.com", "password1234");
+        String accessToken = tokens.get("accessToken").asString();
+        String jti = jwtTokenProvider.decodeAccessToken(accessToken).getId();
+
+        // when
+        mockMvc.perform(delete("/api/v1/members/me")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(toJson(new MemberWithdrawRequest("password1234"))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.result").value("SUCCESS"))
+                .andExpect(jsonPath("$.error").doesNotExist());
+
+        // then
+        Map<String, Object> memberRow = jdbcTemplate.queryForMap(
+                "SELECT email, nickname, status, deleted_at FROM member WHERE member_id = ?",
+                memberId
+        );
+        assertThat(memberRow.get("email")).isEqualTo("withdrawn_" + memberId);
+        assertThat(memberRow.get("nickname")).isEqualTo("withdrawn_" + memberId);
+        assertThat(memberRow.get("status")).isEqualTo("INACTIVE");
+        assertThat(memberRow.get("deleted_at")).isNotNull();
+
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM post_like WHERE member_id = ?", Long.class, memberId
+        )).isZero();
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM post_like WHERE member_id = ?", Long.class, otherMemberId
+        )).isEqualTo(1L);
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT status FROM post WHERE post_id = ?", String.class, ownPostId
+        )).isEqualTo("ACTIVE");
+
+        assertThat(redisTemplate.hasKey("refresh-token:" + memberId)).isFalse();
+        assertThat(redisTemplate.hasKey("access-token:blacklist:" + jti)).isTrue();
+    }
+
+    @Test
+    @DisplayName("탈퇴한 회원이 기존 Access Token으로 보호 API를 호출하면 401 상태와 UNAUTHORIZED 에러를 반환한다.")
+    void withdraw_reusingAccessTokenAfterWithdrawal_returns401Unauthorized() throws Exception {
+        // given
+        insertMemberWithRawPassword("withdraw@example.com", "탈퇴유저", "password1234");
+        String accessToken = login("withdraw@example.com", "password1234").get("accessToken").asString();
+        mockMvc.perform(delete("/api/v1/members/me")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(toJson(new MemberWithdrawRequest("password1234"))))
+                .andExpect(status().isOk());
+
+        // when & then
+        mockMvc.perform(post("/api/v1/auth/logout")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.result").value("ERROR"))
+                .andExpect(jsonPath("$.error.code").value(CommonError.UNAUTHORIZED.getCode()));
+    }
+
+    @Test
+    @DisplayName("탈퇴한 회원이 기존 Refresh Token으로 토큰 재발급을 요청하면 401 상태와 UNAUTHORIZED 에러를 반환한다.")
+    void withdraw_reusingRefreshTokenAfterWithdrawal_returns401Unauthorized() throws Exception {
+        // given
+        insertMemberWithRawPassword("withdraw@example.com", "탈퇴유저", "password1234");
+        JsonNode tokens = login("withdraw@example.com", "password1234");
+        String accessToken = tokens.get("accessToken").asString();
+        String refreshToken = tokens.get("refreshToken").asString();
+        mockMvc.perform(delete("/api/v1/members/me")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(toJson(new MemberWithdrawRequest("password1234"))))
+                .andExpect(status().isOk());
+
+        // when & then
+        mockMvc.perform(post("/api/v1/auth/reissue")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(toJson(new TokenReissueRequest(refreshToken))))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.result").value("ERROR"))
+                .andExpect(jsonPath("$.error.code").value(CommonError.UNAUTHORIZED.getCode()));
+    }
+
+    @Test
+    @DisplayName("탈퇴한 회원이 기존 이메일과 비밀번호로 다시 로그인하면 400 상태와 INVALID_CREDENTIALS 에러를 반환한다.")
+    void withdraw_reloginWithOriginalEmailAfterWithdrawal_returns400InvalidCredentials() throws Exception {
+        // given
+        insertMemberWithRawPassword("withdraw@example.com", "탈퇴유저", "password1234");
+        String accessToken = login("withdraw@example.com", "password1234").get("accessToken").asString();
+        mockMvc.perform(delete("/api/v1/members/me")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(toJson(new MemberWithdrawRequest("password1234"))))
+                .andExpect(status().isOk());
+
+        // when & then
+        mockMvc.perform(post("/api/v1/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(toJson(new LoginRequest("withdraw@example.com", "password1234"))))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.result").value("ERROR"))
+                .andExpect(jsonPath("$.error.code").value(MemberError.INVALID_CREDENTIALS.getCode()));
+    }
+
+    @Test
+    @DisplayName("탈퇴한 회원이 익명화된 이메일과 비밀번호로 로그인을 시도해도 400 상태와 INVALID_CREDENTIALS 에러를 반환한다.")
+    void withdraw_reloginWithAnonymizedEmailAfterWithdrawal_returns400InvalidCredentials() throws Exception {
+        // given
+        Long memberId = insertMemberWithRawPassword("withdraw@example.com", "탈퇴유저", "password1234");
+        String accessToken = login("withdraw@example.com", "password1234").get("accessToken").asString();
+        mockMvc.perform(delete("/api/v1/members/me")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(toJson(new MemberWithdrawRequest("password1234"))))
+                .andExpect(status().isOk());
+
+        // when & then
+        mockMvc.perform(post("/api/v1/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(toJson(new LoginRequest("withdrawn_" + memberId, "password1234"))))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.result").value("ERROR"))
+                .andExpect(jsonPath("$.error.code").value(MemberError.INVALID_CREDENTIALS.getCode()));
+    }
+
+    @Test
+    @DisplayName("탈퇴한 회원의 기존 이메일과 닉네임으로 다시 회원가입하면 200 OK를 반환하고 새 회원으로 가입된다.")
+    void withdraw_rejoinWithOriginalEmailAndNicknameAfterWithdrawal_returns200() throws Exception {
+        // given
+        Long withdrawnMemberId = insertMemberWithRawPassword("rejoin@example.com", "재가입유저", "password1234");
+        String accessToken = login("rejoin@example.com", "password1234").get("accessToken").asString();
+        mockMvc.perform(delete("/api/v1/members/me")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(toJson(new MemberWithdrawRequest("password1234"))))
+                .andExpect(status().isOk());
+
+        String signUpBody = toJson(new MemberSignUpRequest(
+                "rejoin@example.com", "재가입유저", "newPassword1234", LocalDate.of(1999, 8, 20), Gender.FEMALE, null
+        ));
+
+        // when
+        MvcResult result = mockMvc.perform(post("/api/v1/members")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(signUpBody))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.result").value("SUCCESS"))
+                .andExpect(jsonPath("$.data.memberId").isNumber())
+                .andReturn();
+
+        // then
+        long newMemberId = readJson(result).path("data").path("memberId").asLong();
+        assertThat(newMemberId).isNotEqualTo(withdrawnMemberId);
+        Map<String, Object> saved = jdbcTemplate.queryForMap(
+                "SELECT email, nickname, status FROM member WHERE member_id = ?",
+                newMemberId
+        );
+        assertThat(saved.get("email")).isEqualTo("rejoin@example.com");
+        assertThat(saved.get("nickname")).isEqualTo("재가입유저");
+        assertThat(saved.get("status")).isEqualTo("ACTIVE");
+    }
+
+    @Test
+    @DisplayName("비밀번호가 일치하지 않으면 회원 탈퇴 시 400 상태와 PASSWORD_MISMATCH 에러를 반환하고 회원과 토큰이 유지된다.")
+    void withdraw_wrongPassword_returns400PasswordMismatchAndPreservesState() throws Exception {
+        // given
+        Long memberId = insertMemberWithRawPassword("keep@example.com", "유지유저", "password1234");
+        JsonNode tokens = login("keep@example.com", "password1234");
+        String accessToken = tokens.get("accessToken").asString();
+        String refreshToken = tokens.get("refreshToken").asString();
+        String jti = jwtTokenProvider.decodeAccessToken(accessToken).getId();
+
+        // when & then
+        mockMvc.perform(delete("/api/v1/members/me")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(toJson(new MemberWithdrawRequest("wrongPassword"))))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.result").value("ERROR"))
+                .andExpect(jsonPath("$.error.code").value(MemberError.PASSWORD_MISMATCH.getCode()))
+                .andExpect(jsonPath("$.error.message").value(MemberError.PASSWORD_MISMATCH.getMessage()));
+
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT status FROM member WHERE member_id = ?", String.class, memberId
+        )).isEqualTo("ACTIVE");
+        assertThat(redisTemplate.opsForValue().get("refresh-token:" + memberId)).isEqualTo(refreshToken);
+        assertThat(redisTemplate.hasKey("access-token:blacklist:" + jti)).isFalse();
+    }
+
+    @Test
+    @DisplayName("요청 본문 없이 회원 탈퇴를 요청하면 400 상태와 INVALID_REQUEST 에러를 반환한다.")
+    void withdraw_missingBody_returns400InvalidRequest() throws Exception {
+        // given
+        Long memberId = insertMemberWithRawPassword("nobody@example.com", "본문없음", "password1234");
+        String accessToken = jwtTokenProvider.issueAccessToken(memberId);
+
+        // when & then
+        mockMvc.perform(delete("/api/v1/members/me")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
+                        .contentType(MediaType.APPLICATION_JSON))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.result").value("ERROR"))
+                .andExpect(jsonPath("$.error.code").value(CommonError.INVALID_REQUEST.getCode()));
+    }
+
+    @Test
+    @DisplayName("Access Token 없이 회원 탈퇴를 요청하면 401 상태와 UNAUTHORIZED 에러를 반환한다.")
+    void withdraw_withoutToken_returns401Unauthorized() throws Exception {
+        // given & when & then
+        mockMvc.perform(delete("/api/v1/members/me")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(toJson(new MemberWithdrawRequest("password1234"))))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.result").value("ERROR"))
+                .andExpect(jsonPath("$.error.code").value(CommonError.UNAUTHORIZED.getCode()));
+    }
+
+    @Test
+    @DisplayName("Refresh Token을 Bearer 헤더에 담아 회원 탈퇴를 요청하면 401 상태를 반환하고 회원은 유지된다.")
+    void withdraw_withRefreshTokenInBearerHeader_returns401Unauthorized() throws Exception {
+        // given
+        Long memberId = insertMemberWithRawPassword("refresh@example.com", "리프레시", "password1234");
+        String refreshToken = login("refresh@example.com", "password1234").get("refreshToken").asString();
+
+        // when & then
+        mockMvc.perform(delete("/api/v1/members/me")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + refreshToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(toJson(new MemberWithdrawRequest("password1234"))))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.result").value("ERROR"))
+                .andExpect(jsonPath("$.error.code").value(CommonError.UNAUTHORIZED.getCode()));
+
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT status FROM member WHERE member_id = ?", String.class, memberId
+        )).isEqualTo("ACTIVE");
+    }
+
+    @Test
+    @DisplayName("이미 탈퇴한 회원이 유효한 Access Token으로 다시 탈퇴를 요청하면 400 상태와 INACTIVE_MEMBER 에러를 반환한다.")
+    void withdraw_alreadyInactiveMember_returns400InactiveMember() throws Exception {
+        // given
+        Long memberId = insertMemberWithRawPassword("already@example.com", "이미탈퇴", "password1234");
+        jdbcTemplate.update(
+                "UPDATE member SET email = ?, nickname = ?, status = 'INACTIVE', deleted_at = NOW() WHERE member_id = ?",
+                "withdrawn_" + memberId, "withdrawn_" + memberId, memberId
+        );
+        String accessToken = jwtTokenProvider.issueAccessToken(memberId);
+
+        // when & then
+        mockMvc.perform(delete("/api/v1/members/me")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(toJson(new MemberWithdrawRequest("password1234"))))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.result").value("ERROR"))
+                .andExpect(jsonPath("$.error.code").value(MemberError.INACTIVE_MEMBER.getCode()));
+    }
+
+    @Test
+    @DisplayName("존재하지 않는 회원의 Access Token으로 탈퇴를 요청하면 404 상태와 NOT_FOUND 에러를 반환한다.")
+    void withdraw_nonExistingMember_returns404NotFound() throws Exception {
+        // given
+        String accessToken = jwtTokenProvider.issueAccessToken(999999L);
+
+        // when & then
+        mockMvc.perform(delete("/api/v1/members/me")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(toJson(new MemberWithdrawRequest("password1234"))))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.result").value("ERROR"))
+                .andExpect(jsonPath("$.error.code").value(MemberError.NOT_FOUND.getCode()));
+    }
+
+    @Test
+    @DisplayName("OpenAPI 명세(/v3/api-docs)에 회원 탈퇴 API가 Members 태그와 에러 예시로 문서화된다.")
+    void apiDocs_includesWithdrawEndpoint() throws Exception {
+        // given & when & then
+        mockMvc.perform(get("/v3/api-docs"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.paths['/api/v1/members/me'].delete.tags[0]").value("Members"))
+                .andExpect(jsonPath("$.paths['/api/v1/members/me'].delete.summary").value("회원 탈퇴"))
+                .andExpect(jsonPath("$.paths['/api/v1/members/me'].delete.security").doesNotExist())
+                .andExpect(jsonPath("$.paths['/api/v1/members/me'].delete.responses['200'].content['application/json']").exists())
+                .andExpect(jsonPath("$.paths['/api/v1/members/me'].delete.responses['400'].content['application/json'].examples['M_007'].value.error.code").value(MemberError.PASSWORD_MISMATCH.getCode()))
+                .andExpect(jsonPath("$.paths['/api/v1/members/me'].delete.responses['400'].content['application/json'].examples['M_009'].value.error.code").value(MemberError.INACTIVE_MEMBER.getCode()))
+                .andExpect(jsonPath("$.paths['/api/v1/members/me'].delete.responses['400'].content['application/json'].examples['G_002'].value.error.code").value(CommonError.INVALID_REQUEST.getCode()))
+                .andExpect(jsonPath("$.paths['/api/v1/members/me'].delete.responses['401'].content['application/json'].examples['G_004'].value.error.code").value(CommonError.UNAUTHORIZED.getCode()))
+                .andExpect(jsonPath("$.paths['/api/v1/members/me'].delete.responses['404'].content['application/json'].examples['M_008'].value.error.code").value(MemberError.NOT_FOUND.getCode()));
+    }
+
     private String validImageUrl(String extension) {
         return storageProperties.publicUrl() + "/" + storageProperties.bucket() + "/" + UUID.randomUUID() + "." + extension;
     }
@@ -1509,5 +1814,31 @@ class MemberControllerTest {
             return ps;
         }, keyHolder);
         return keyHolder.getKey().longValue();
+    }
+
+    private Long insertPost(Long writerId, Long zoneId) {
+        LocalDateTime now = LocalDateTime.now();
+        String sql = """
+                INSERT INTO post (member_id, resident_type, zone_id, content, latitude, longitude,
+                                  status, created_at, updated_at)
+                VALUES (?, 'RESIDENT', ?, '게시글 본문', 37.4981, 127.0285, 'ACTIVE', ?, ?)
+                """;
+        KeyHolder keyHolder = new GeneratedKeyHolder();
+        jdbcTemplate.update(connection -> {
+            PreparedStatement ps = connection.prepareStatement(sql, Statement.RETURN_GENERATED_KEYS);
+            ps.setLong(1, writerId);
+            ps.setLong(2, zoneId);
+            ps.setObject(3, now);
+            ps.setObject(4, now);
+            return ps;
+        }, keyHolder);
+        return keyHolder.getKey().longValue();
+    }
+
+    private void insertPostLike(Long postId, Long memberId) {
+        jdbcTemplate.update(
+                "INSERT INTO post_like (post_id, member_id, created_at) VALUES (?, ?, ?)",
+                postId, memberId, LocalDateTime.now()
+        );
     }
 }

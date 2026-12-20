@@ -70,4 +70,15 @@
         WHERE member_id = #{memberId}
     </update>
 
+    <update id="updateWithdrawal">
+        UPDATE member
+        SET email = #{email},
+            nickname = #{nickname},
+            status = #{status},
+            deleted_at = #{deletedAt},
+            updated_at = #{updatedAt}
+        WHERE member_id = #{memberId}
+          AND status = 'ACTIVE'
+    </update>
+
 </mapper>

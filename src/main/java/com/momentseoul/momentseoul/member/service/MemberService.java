@@ -9,6 +9,7 @@ import com.momentseoul.momentseoul.member.domain.Gender;
 import com.momentseoul.momentseoul.member.domain.Member;
 import com.momentseoul.momentseoul.member.exception.MemberError;
 import com.momentseoul.momentseoul.member.mapper.MemberMapper;
+import com.momentseoul.momentseoul.postlike.mapper.PostLikeMapper;
 import com.momentseoul.momentseoul.zone.domain.Zone;
 import com.momentseoul.momentseoul.zone.mapper.ZoneMapper;
 import com.momentseoul.momentseoul.zone.resolver.CurrentLocation;
@@ -27,6 +28,7 @@ public class MemberService {
 
     private final MemberMapper memberMapper;
     private final ZoneMapper zoneMapper;
+    private final PostLikeMapper postLikeMapper;
     private final PasswordEncoder passwordEncoder;
     private final RefreshTokenRepository refreshTokenRepository;
     private final AccessTokenBlacklistRepository accessTokenBlacklistRepository;
@@ -147,6 +149,34 @@ public class MemberService {
         member.changeProfileImage(profileImageUrl);
         memberMapper.updateProfileImage(member);
         return member.getProfileImageUrl();
+    }
+
+    @Transactional
+    public void withdraw(
+            Long memberId,
+            String rawPassword,
+            String accessTokenJti,
+            Duration accessTokenRemainingValidity
+    ) {
+        Member member = memberMapper.findById(memberId)
+                .orElseThrow(() -> new CoreException(MemberError.NOT_FOUND));
+        member.validateActive();
+        verifyPassword(rawPassword, member.getPassword());
+
+        member.withdraw();
+        if (memberMapper.updateWithdrawal(member) == 0) {
+            throw new CoreException(MemberError.INACTIVE_MEMBER);
+        }
+        postLikeMapper.deleteAllByMemberId(memberId);
+
+        refreshTokenRepository.deleteByMemberId(memberId);
+        accessTokenBlacklistRepository.blacklist(accessTokenJti, accessTokenRemainingValidity);
+    }
+
+    private void verifyPassword(String rawPassword, String encodedPassword) {
+        if (rawPassword == null || rawPassword.isBlank() || !passwordEncoder.matches(rawPassword, encodedPassword)) {
+            throw new CoreException(MemberError.PASSWORD_MISMATCH);
+        }
     }
 
     private String findZoneName(Long zoneId) {

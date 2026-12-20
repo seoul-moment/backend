@@ -4,6 +4,7 @@ import com.momentseoul.momentseoul.global.error.CommonError;
 import com.momentseoul.momentseoul.global.swagger.ApiErrorCodes;
 import com.momentseoul.momentseoul.image.exception.ImageError;
 import com.momentseoul.momentseoul.member.controller.dto.request.MemberSignUpRequest;
+import com.momentseoul.momentseoul.member.controller.dto.request.MemberWithdrawRequest;
 import com.momentseoul.momentseoul.member.controller.dto.request.NicknameChangeRequest;
 import com.momentseoul.momentseoul.member.controller.dto.request.PasswordChangeRequest;
 import com.momentseoul.momentseoul.member.controller.dto.request.ProfileImageUpdateRequest;
@@ -163,5 +164,24 @@ public interface MemberControllerDoc {
     com.momentseoul.momentseoul.global.response.ApiResponse<ProfileImageUpdateResponse> updateProfileImage(
             @Parameter(hidden = true) Long memberId,
             ProfileImageUpdateRequest request
+    );
+
+    @Operation(
+            summary = "회원 탈퇴",
+            description = "현재 비밀번호를 재확인한 뒤 회원을 소프트 삭제(INACTIVE)하고 이메일·닉네임을 withdrawn_{memberId} 형태로 익명화합니다. "
+                    + "회원이 누른 좋아요를 모두 삭제하며(작성한 게시글·댓글은 유지), Refresh Token 삭제 및 Access Token 블랙리스트 등록으로 즉시 토큰을 무효화합니다."
+    )
+    @ApiResponse(responseCode = "200", description = "회원 탈퇴 성공")
+    @ApiErrorCodes(
+            member = {
+                    MemberError.PASSWORD_MISMATCH,
+                    MemberError.NOT_FOUND,
+                    MemberError.INACTIVE_MEMBER
+            },
+            common = {CommonError.INVALID_REQUEST, CommonError.UNAUTHORIZED}
+    )
+    com.momentseoul.momentseoul.global.response.ApiResponse<Void> withdraw(
+            @Parameter(hidden = true) Jwt jwt,
+            MemberWithdrawRequest request
     );
 }
