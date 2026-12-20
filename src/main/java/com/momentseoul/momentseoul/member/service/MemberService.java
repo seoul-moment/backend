@@ -1,5 +1,7 @@
 package com.momentseoul.momentseoul.member.service;
 
+import com.momentseoul.momentseoul.auth.infrastructure.AccessTokenBlacklistRepository;
+import com.momentseoul.momentseoul.auth.infrastructure.RefreshTokenRepository;
 import com.momentseoul.momentseoul.global.error.CoreException;
 import com.momentseoul.momentseoul.member.controller.dto.response.MemberProfileResponse;
 import com.momentseoul.momentseoul.member.domain.Gender;
@@ -9,6 +11,7 @@ import com.momentseoul.momentseoul.member.mapper.MemberMapper;
 import com.momentseoul.momentseoul.zone.domain.Zone;
 import com.momentseoul.momentseoul.zone.mapper.ZoneMapper;
 import com.momentseoul.momentseoul.zone.resolver.CurrentLocation;
+import java.time.Duration;
 import java.time.LocalDate;
 import lombok.RequiredArgsConstructor;
 import org.springframework.dao.DuplicateKeyException;
@@ -24,6 +27,8 @@ public class MemberService {
     private final MemberMapper memberMapper;
     private final ZoneMapper zoneMapper;
     private final PasswordEncoder passwordEncoder;
+    private final RefreshTokenRepository refreshTokenRepository;
+    private final AccessTokenBlacklistRepository accessTokenBlacklistRepository;
 
     public MemberProfileResponse getProfile(Long memberId) {
         Member member = memberMapper.findById(memberId)
@@ -94,6 +99,38 @@ public class MemberService {
 
         member.changeNickname(nickname);
         updateMemberNickname(member);
+    }
+
+    @Transactional
+    public void changePassword(
+            Long memberId,
+            String currentPassword,
+            String newPassword,
+            String accessTokenJti,
+            Duration accessTokenRemainingValidity
+    ) {
+        Member member = memberMapper.findById(memberId)
+                .orElseThrow(() -> new CoreException(MemberError.NOT_FOUND));
+        member.validateActive();
+
+        if (currentPassword == null || currentPassword.isEmpty()
+                || !passwordEncoder.matches(currentPassword, member.getPassword())) {
+            throw new CoreException(MemberError.PASSWORD_MISMATCH);
+        }
+
+        Member.validatePassword(newPassword);
+        if (newPassword.equals(currentPassword) || passwordEncoder.matches(newPassword, member.getPassword())) {
+            throw new CoreException(MemberError.SAME_AS_CURRENT_PASSWORD);
+        }
+
+        String encodedNewPassword = passwordEncoder.encode(newPassword);
+        member.changePassword(encodedNewPassword);
+        if (memberMapper.updatePassword(member) == 0) {
+            throw new CoreException(MemberError.INACTIVE_MEMBER);
+        }
+
+        refreshTokenRepository.deleteByMemberId(memberId);
+        accessTokenBlacklistRepository.blacklist(accessTokenJti, accessTokenRemainingValidity);
     }
 
     private String findZoneName(Long zoneId) {
