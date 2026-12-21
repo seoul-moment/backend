@@ -1,5 +1,8 @@
 package com.momentseoul.momentseoul.comment.service;
 
+import com.momentseoul.momentseoul.comment.controller.dto.response.CommentListResponse;
+import com.momentseoul.momentseoul.comment.controller.dto.response.CommentReplyResponse;
+import com.momentseoul.momentseoul.comment.controller.dto.response.CommentResponse;
 import com.momentseoul.momentseoul.comment.exception.CommentError;
 import com.momentseoul.momentseoul.global.error.CoreException;
 import com.momentseoul.momentseoul.member.exception.MemberError;
@@ -17,6 +20,8 @@ import org.springframework.jdbc.support.KeyHolder;
 import java.sql.PreparedStatement;
 import java.sql.Statement;
 import java.time.LocalDateTime;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -44,6 +49,161 @@ class CommentServiceTest {
         otherZoneId = insertZone("마포구");
         memberId = insertMember("member1", "ACTIVE");
         postId = insertPost(memberId, zoneId, "ACTIVE");
+    }
+
+    // ===================== getComments: 계층 구조·정렬 =====================
+
+    @Test
+    @DisplayName("원 댓글은 작성순으로, 대댓글은 원 댓글 아래에 작성순으로 묶어 조회한다.")
+    void getComments_rootsAndReplies_returnsHierarchyInCreatedOrder() {
+        // given
+        Long firstRootId = insertComment(postId, null, memberId, "ACTIVE", NOW, NOW);
+        Long secondRootId = insertComment(postId, null, memberId, "ACTIVE", NOW.plusMinutes(1), NOW.plusMinutes(1));
+        Long firstReplyId = insertComment(postId, firstRootId, memberId, "ACTIVE", NOW.plusMinutes(2), NOW.plusMinutes(2));
+        Long secondReplyId = insertComment(postId, firstRootId, memberId, "ACTIVE", NOW.plusMinutes(3), NOW.plusMinutes(3));
+
+        // when
+        CommentListResponse response = commentService.getComments(memberId, zoneId, postId);
+
+        // then
+        assertThat(response.comments()).extracting(CommentResponse::commentId)
+                .containsExactly(firstRootId, secondRootId);
+        assertThat(response.comments().get(0).replies()).extracting(CommentReplyResponse::commentId)
+                .containsExactly(firstReplyId, secondReplyId);
+        assertThat(response.comments().get(0).replies()).extracting(CommentReplyResponse::parentCommentId)
+                .containsOnly(firstRootId);
+        assertThat(response.comments().get(1).replies()).isEmpty();
+    }
+
+    @Test
+    @DisplayName("댓글이 없는 게시글이면 빈 댓글 목록을 반환한다.")
+    void getComments_noComment_returnsEmptyList() {
+        // when
+        CommentListResponse response = commentService.getComments(memberId, zoneId, postId);
+
+        // then
+        assertThat(response.comments()).isEmpty();
+    }
+
+    @Test
+    @DisplayName("삭제된 원 댓글과 삭제된 대댓글은 목록에서 제외한다.")
+    void getComments_deletedComments_excludesDeleted() {
+        // given
+        Long activeRootId = insertComment(postId, null, "ACTIVE");
+        insertComment(postId, null, "DELETED");
+        Long activeReplyId = insertComment(postId, activeRootId, "ACTIVE");
+        insertComment(postId, activeRootId, "DELETED");
+
+        // when
+        CommentListResponse response = commentService.getComments(memberId, zoneId, postId);
+
+        // then
+        assertThat(response.comments()).extracting(CommentResponse::commentId).containsExactly(activeRootId);
+        assertThat(response.comments().getFirst().replies()).extracting(CommentReplyResponse::commentId)
+                .containsExactly(activeReplyId);
+    }
+
+    // ===================== getComments: 작성자·mine·edited 표시 =====================
+
+    @Test
+    @DisplayName("작성자 닉네임·프로필 이미지와 KST 작성 일시를 함께 반환한다.")
+    void getComments_activeAuthor_returnsAuthorInfoAndKstCreatedAt() {
+        // given
+        insertComment(postId, null, "ACTIVE");
+
+        // when
+        CommentResponse comment = commentService.getComments(memberId, zoneId, postId).comments().getFirst();
+
+        // then
+        assertThat(comment.authorNickname()).isEqualTo("member1");
+        assertThat(comment.authorProfileImageUrl()).isEqualTo("/images/default-profile.png");
+        assertThat(comment.content()).isEqualTo("댓글 본문");
+        assertThat(comment.createdAt()).isEqualTo(OffsetDateTime.of(NOW, ZoneOffset.ofHours(9)));
+    }
+
+    @Test
+    @DisplayName("탈퇴한 회원의 댓글은 유지되고 작성자 닉네임이 \"탈퇴한 회원\"으로 표시된다.")
+    void getComments_withdrawnAuthor_displaysWithdrawnMember() {
+        // given
+        Long withdrawnMemberId = insertMember("withdrawn_99", "INACTIVE");
+        Long rootId = insertComment(postId, null, withdrawnMemberId, "ACTIVE");
+        insertComment(postId, rootId, withdrawnMemberId, "ACTIVE");
+
+        // when
+        CommentResponse comment = commentService.getComments(memberId, zoneId, postId).comments().getFirst();
+
+        // then
+        assertThat(comment.authorNickname()).isEqualTo("탈퇴한 회원");
+        assertThat(comment.replies().getFirst().authorNickname()).isEqualTo("탈퇴한 회원");
+    }
+
+    @Test
+    @DisplayName("요청 회원이 작성한 댓글은 mine이 true, 다른 회원이 작성한 댓글은 false로 반환한다.")
+    void getComments_requesterAndOtherWriter_returnsMineFlag() {
+        // given
+        Long otherMemberId = insertMember("member2", "ACTIVE");
+        Long myRootId = insertComment(postId, null, memberId, "ACTIVE");
+        insertComment(postId, myRootId, otherMemberId, "ACTIVE");
+
+        // when
+        CommentResponse comment = commentService.getComments(memberId, zoneId, postId).comments().getFirst();
+
+        // then
+        assertThat(comment.mine()).isTrue();
+        assertThat(comment.replies().getFirst().mine()).isFalse();
+    }
+
+    @Test
+    @DisplayName("수정 일시가 작성 일시와 다르면 edited가 true, 같으면 false로 반환한다.")
+    void getComments_editedAndNotEdited_returnsEditedFlag() {
+        // given
+        Long editedRootId = insertComment(postId, null, memberId, "ACTIVE", NOW, NOW.plusMinutes(5));
+        insertComment(postId, editedRootId, memberId, "ACTIVE", NOW.plusMinutes(1), NOW.plusMinutes(1));
+
+        // when
+        CommentResponse comment = commentService.getComments(memberId, zoneId, postId).comments().getFirst();
+
+        // then
+        assertThat(comment.edited()).isTrue();
+        assertThat(comment.replies().getFirst().edited()).isFalse();
+    }
+
+    // ===================== getComments: 게시글·Zone 검증 =====================
+
+    @Test
+    @DisplayName("현재 위치 Zone과 게시글의 Zone이 다르면 ZONE_MISMATCH 예외가 발생한다.")
+    void getComments_otherZone_throwsZoneMismatch() {
+        // given
+        insertComment(postId, null, "ACTIVE");
+
+        // when & then
+        assertThatThrownBy(() -> commentService.getComments(memberId, otherZoneId, postId))
+                .isInstanceOf(CoreException.class)
+                .extracting(e -> ((CoreException) e).getErrorCode())
+                .isEqualTo(PostError.ZONE_MISMATCH);
+    }
+
+    @Test
+    @DisplayName("삭제된 게시글의 댓글 목록을 조회하면 게시글 NOT_FOUND 예외가 발생한다.")
+    void getComments_deletedPost_throwsPostNotFound() {
+        // given
+        Long deletedPostId = insertPost(memberId, zoneId, "DELETED");
+
+        // when & then
+        assertThatThrownBy(() -> commentService.getComments(memberId, zoneId, deletedPostId))
+                .isInstanceOf(CoreException.class)
+                .extracting(e -> ((CoreException) e).getErrorCode())
+                .isEqualTo(PostError.NOT_FOUND);
+    }
+
+    @Test
+    @DisplayName("존재하지 않는 게시글의 댓글 목록을 조회하면 게시글 NOT_FOUND 예외가 발생한다.")
+    void getComments_notExistingPost_throwsPostNotFound() {
+        // when & then
+        assertThatThrownBy(() -> commentService.getComments(memberId, zoneId, 999L))
+                .isInstanceOf(CoreException.class)
+                .extracting(e -> ((CoreException) e).getErrorCode())
+                .isEqualTo(PostError.NOT_FOUND);
     }
 
     // ===================== createComment: 원 댓글 =====================
@@ -570,12 +730,23 @@ class CommentServiceTest {
     }
 
     private Long insertComment(Long targetPostId, Long parentCommentId, Long writerId, String status) {
+        return insertComment(targetPostId, parentCommentId, writerId, status, NOW, NOW);
+    }
+
+    private Long insertComment(
+            Long targetPostId,
+            Long parentCommentId,
+            Long writerId,
+            String status,
+            LocalDateTime createdAt,
+            LocalDateTime updatedAt
+    ) {
         return insertAndReturnKey(
                 """
                 INSERT INTO comment (post_id, member_id, parent_comment_id, content, status, created_at, updated_at)
                 VALUES (?, ?, ?, ?, ?, ?, ?)
                 """,
-                targetPostId, writerId, parentCommentId, "댓글 본문", status, NOW, NOW
+                targetPostId, writerId, parentCommentId, "댓글 본문", status, createdAt, updatedAt
         );
     }
 
