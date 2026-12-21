@@ -29,6 +29,7 @@ import java.time.LocalDateTime;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -283,6 +284,133 @@ class CommentControllerTest {
                 .andExpect(jsonPath("$.error.code").value(CommonError.UNAUTHORIZED.getCode()));
     }
 
+    // ===================== DELETE /api/v1/comments/{commentId} =====================
+
+    @Test
+    @DisplayName("작성자 본인이 원 댓글을 삭제하면 200 OK를 반환하고 원 댓글과 하위 대댓글이 모두 DELETED로 바뀐다.")
+    void deleteComment_rootComment_deletesRootAndReplies() throws Exception {
+        // given
+        Long otherMemberId = insertMember("member2", gangnamZoneId);
+        Long rootId = insertComment(postId, null, "ACTIVE");
+        Long myReplyId = insertComment(postId, rootId, "ACTIVE");
+        Long otherReplyId = insertComment(postId, rootId, otherMemberId, "ACTIVE");
+
+        // when
+        mockMvc.perform(delete("/api/v1/comments/{commentId}", rootId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
+                        .header("X-Latitude", GANGNAM_LAT)
+                        .header("X-Longitude", GANGNAM_LNG))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.result").value("SUCCESS"));
+
+        // then
+        assertThat(findComment(rootId).get("status")).isEqualTo("DELETED");
+        assertThat(findComment(myReplyId).get("status")).isEqualTo("DELETED");
+        assertThat(findComment(otherReplyId).get("status")).isEqualTo("DELETED");
+    }
+
+    @Test
+    @DisplayName("작성자 본인이 대댓글을 삭제하면 200 OK를 반환하고 해당 대댓글만 DELETED로 바뀐다.")
+    void deleteComment_reply_deletesOnlyReply() throws Exception {
+        // given
+        Long rootId = insertComment(postId, null, "ACTIVE");
+        Long replyId = insertComment(postId, rootId, "ACTIVE");
+        Long otherReplyId = insertComment(postId, rootId, "ACTIVE");
+
+        // when
+        mockMvc.perform(delete("/api/v1/comments/{commentId}", replyId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
+                        .header("X-Latitude", GANGNAM_LAT)
+                        .header("X-Longitude", GANGNAM_LNG))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.result").value("SUCCESS"));
+
+        // then
+        assertThat(findComment(replyId).get("status")).isEqualTo("DELETED");
+        assertThat(findComment(rootId).get("status")).isEqualTo("ACTIVE");
+        assertThat(findComment(otherReplyId).get("status")).isEqualTo("ACTIVE");
+    }
+
+    @Test
+    @DisplayName("작성자가 아닌 회원이 댓글을 삭제하면 403 상태와 C_003 에러를 반환하고 댓글이 유지된다.")
+    void deleteComment_notOwner_returns403() throws Exception {
+        // given
+        Long otherMemberId = insertMember("member2", gangnamZoneId);
+        Long commentId = insertComment(postId, null, otherMemberId, "ACTIVE");
+
+        // when & then
+        mockMvc.perform(delete("/api/v1/comments/{commentId}", commentId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
+                        .header("X-Latitude", GANGNAM_LAT)
+                        .header("X-Longitude", GANGNAM_LNG))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.result").value("ERROR"))
+                .andExpect(jsonPath("$.error.code").value(CommentError.NOT_COMMENT_OWNER.getCode()));
+        assertThat(findComment(commentId).get("status")).isEqualTo("ACTIVE");
+    }
+
+    @Test
+    @DisplayName("현재 위치 Zone과 게시글의 Zone이 다르면 403 상태와 P_005 에러를 반환하고 댓글이 유지된다.")
+    void deleteComment_otherZone_returns403() throws Exception {
+        // given
+        Long commentId = insertComment(postId, null, "ACTIVE");
+
+        // when & then
+        mockMvc.perform(delete("/api/v1/comments/{commentId}", commentId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
+                        .header("X-Latitude", MAPO_LAT)
+                        .header("X-Longitude", MAPO_LNG))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.result").value("ERROR"))
+                .andExpect(jsonPath("$.error.code").value(PostError.ZONE_MISMATCH.getCode()));
+        assertThat(findComment(commentId).get("status")).isEqualTo("ACTIVE");
+    }
+
+    @Test
+    @DisplayName("이미 삭제된 댓글을 삭제하면 404 상태와 C_002 에러를 반환한다.")
+    void deleteComment_deletedComment_returns404() throws Exception {
+        // given
+        Long deletedCommentId = insertComment(postId, null, "DELETED");
+
+        // when & then
+        mockMvc.perform(delete("/api/v1/comments/{commentId}", deletedCommentId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
+                        .header("X-Latitude", GANGNAM_LAT)
+                        .header("X-Longitude", GANGNAM_LNG))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.result").value("ERROR"))
+                .andExpect(jsonPath("$.error.code").value(CommentError.NOT_FOUND.getCode()));
+    }
+
+    @Test
+    @DisplayName("위치 헤더 없이 댓글을 삭제하면 400 상태와 Z_001 에러를 반환한다.")
+    void deleteComment_missingLocationHeader_returns400() throws Exception {
+        // given
+        Long commentId = insertComment(postId, null, "ACTIVE");
+
+        // when & then
+        mockMvc.perform(delete("/api/v1/comments/{commentId}", commentId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.result").value("ERROR"))
+                .andExpect(jsonPath("$.error.code").value(ZoneError.MISSING_LOCATION_HEADER.getCode()));
+    }
+
+    @Test
+    @DisplayName("인증 토큰 없이 댓글을 삭제하면 401 상태와 UNAUTHORIZED 에러를 반환한다.")
+    void deleteComment_unauthenticated_returns401() throws Exception {
+        // given
+        Long commentId = insertComment(postId, null, "ACTIVE");
+
+        // when & then
+        mockMvc.perform(delete("/api/v1/comments/{commentId}", commentId)
+                        .header("X-Latitude", GANGNAM_LAT)
+                        .header("X-Longitude", GANGNAM_LNG))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.result").value("ERROR"))
+                .andExpect(jsonPath("$.error.code").value(CommonError.UNAUTHORIZED.getCode()));
+    }
+
     // ===================== 테스트 헬퍼 =====================
 
     private String toJson(Object value) {
@@ -330,13 +458,17 @@ class CommentControllerTest {
     }
 
     private Long insertComment(Long targetPostId, Long parentCommentId, String status) {
+        return insertComment(targetPostId, parentCommentId, memberId, status);
+    }
+
+    private Long insertComment(Long targetPostId, Long parentCommentId, Long writerId, String status) {
         LocalDateTime now = LocalDateTime.now();
         return insertAndReturnKey(
                 """
                 INSERT INTO comment (post_id, member_id, parent_comment_id, content, status, created_at, updated_at)
                 VALUES (?, ?, ?, ?, ?, ?, ?)
                 """,
-                targetPostId, memberId, parentCommentId, "댓글 본문", status, now, now
+                targetPostId, writerId, parentCommentId, "댓글 본문", status, now, now
         );
     }
 

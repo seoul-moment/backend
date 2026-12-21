@@ -13,6 +13,13 @@ public interface CommentMapper {
 
     Optional<Comment> findById(@Param("commentId") Long commentId);
 
+    void updateStatus(Comment comment);
+
+    int deleteAllByParentCommentId(
+            @Param("parentCommentId") Long parentCommentId,
+            @Param("updatedAt") LocalDateTime updatedAt
+    );
+
     int deleteAllByPostId(
             @Param("postId") Long postId,
             @Param("updatedAt") LocalDateTime updatedAt

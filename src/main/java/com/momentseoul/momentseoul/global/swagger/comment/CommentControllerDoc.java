@@ -47,4 +47,29 @@ public interface CommentControllerDoc {
             @Parameter(description = "게시글 ID", example = "1") Long postId,
             CommentCreateRequest request
     );
+
+    @Operation(
+            summary = "댓글 / 대댓글 삭제",
+            description = "작성자 본인이 현재 위치 Zone에 속한 게시글의 댓글을 삭제(soft delete)합니다. "
+                    + "원 댓글을 삭제하면 해당 댓글의 대댓글도 모두 함께 삭제되며, 대댓글을 삭제하면 해당 대댓글만 삭제됩니다. "
+                    + "요청자가 작성자가 아니거나 현재 위치 Zone과 게시글의 Zone이 다르면 삭제할 수 없습니다."
+    )
+    @Parameters({
+            @Parameter(in = ParameterIn.HEADER, name = "X-Latitude", required = true,
+                    description = "현재 위치 위도", example = "37.4979", schema = @Schema(type = "number")),
+            @Parameter(in = ParameterIn.HEADER, name = "X-Longitude", required = true,
+                    description = "현재 위치 경도", example = "127.0276", schema = @Schema(type = "number"))
+    })
+    @ApiResponse(responseCode = "200", description = "댓글 삭제 성공")
+    @ApiErrorCodes(
+            comment = {CommentError.NOT_FOUND, CommentError.NOT_COMMENT_OWNER},
+            post = {PostError.NOT_FOUND, PostError.ZONE_MISMATCH},
+            zone = {ZoneError.MISSING_LOCATION_HEADER, ZoneError.INVALID_COORDINATE, ZoneError.OUT_OF_SERVICE_AREA},
+            common = {CommonError.UNAUTHORIZED}
+    )
+    com.momentseoul.momentseoul.global.response.ApiResponse<Void> deleteComment(
+            @Parameter(hidden = true) Long memberId,
+            @Parameter(hidden = true) Zone zone,
+            @Parameter(description = "댓글 ID", example = "1") Long commentId
+    );
 }
