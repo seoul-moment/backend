@@ -14,6 +14,14 @@
         AND comment_id = #{commentId}
     </select>
 
+    <select id="findAllByPostId" resultType="com.momentseoul.momentseoul.comment.domain.Comment">
+        SELECT comment_id, post_id, member_id, parent_comment_id, content, status, created_at, updated_at
+        FROM comment
+        WHERE status = 'ACTIVE'
+        AND post_id = #{postId}
+        ORDER BY created_at ASC, comment_id ASC
+    </select>
+
     <update id="updateStatus">
         UPDATE comment
         SET status = #{status},
