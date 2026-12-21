@@ -9,6 +9,7 @@ import com.momentseoul.momentseoul.global.swagger.comment.CommentControllerDoc;
 import com.momentseoul.momentseoul.zone.domain.Zone;
 import com.momentseoul.momentseoul.zone.resolver.CurrentZone;
 import lombok.RequiredArgsConstructor;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -16,14 +17,14 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 @RestController
-@RequestMapping("/api/v1/posts/{postId}/comments")
+@RequestMapping("/api/v1")
 @RequiredArgsConstructor
 public class CommentController implements CommentControllerDoc {
 
     private final CommentService commentService;
 
     @Override
-    @PostMapping
+    @PostMapping("/posts/{postId}/comments")
     public ApiResponse<CommentCreateResponse> createComment(
             @LoginMemberId Long memberId,
             @CurrentZone Zone zone,
@@ -38,5 +39,16 @@ public class CommentController implements CommentControllerDoc {
                 request.content()
         );
         return ApiResponse.success(CommentCreateResponse.of(commentId));
+    }
+
+    @Override
+    @DeleteMapping("/comments/{commentId}")
+    public ApiResponse<Void> deleteComment(
+            @LoginMemberId Long memberId,
+            @CurrentZone Zone zone,
+            @PathVariable Long commentId
+    ) {
+        commentService.deleteComment(memberId, zone.getZoneId(), commentId);
+        return ApiResponse.success();
     }
 }
