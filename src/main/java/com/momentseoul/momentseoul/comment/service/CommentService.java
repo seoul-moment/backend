@@ -49,6 +49,33 @@ public class CommentService {
         return comment.getCommentId();
     }
 
+    // ===================== 댓글 / 대댓글 삭제 =====================
+
+    @Transactional
+    public void deleteComment(Long memberId, Long zoneId, Long commentId) {
+        // 1. 댓글 조회 → 없거나 이미 삭제된 댓글이면 404
+        Comment comment = commentMapper.findById(commentId)
+                .orElseThrow(() -> new CoreException(CommentError.NOT_FOUND));
+
+        // 2. 댓글이 속한 게시글 조회 → 없거나 삭제된 글이면 404
+        Post post = postMapper.findById(comment.getPostId())
+                .orElseThrow(() -> new CoreException(PostError.NOT_FOUND));
+
+        // 3. 현재 위치 Zone 검증 → 다른 Zone의 글이면 403
+        post.validateReadableIn(zoneId);
+
+        // 4. 작성자 본인 검증 후 soft delete (Domain)
+        comment.delete(memberId);
+
+        // 5. 변경된 댓글 상태를 DB에 반영
+        commentMapper.updateStatus(comment);
+
+        // 6. 원 댓글이면 하위 대댓글도 모두 soft delete (원 댓글과 같은 삭제 시각 사용)
+        if (!comment.isReply()) {
+            commentMapper.deleteAllByParentCommentId(comment.getCommentId(), comment.getUpdatedAt());
+        }
+    }
+
     // ===================== 내부 헬퍼 =====================
 
     /**
