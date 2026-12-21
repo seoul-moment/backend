@@ -129,6 +129,78 @@ class CommentMapperTest {
         assertThat(found).isEmpty();
     }
 
+    // ===================== findAllByPostId =====================
+
+    @Test
+    @DisplayName("게시글의 ACTIVE 원 댓글과 대댓글을 작성 일시 오름차순으로 모두 조회한다.")
+    void findAllByPostId_activeComments_returnsInCreatedOrder() {
+        // given
+        Long laterRootId = insertComment(postId, null, "ACTIVE", CREATED_AT.plusMinutes(10));
+        Long earlierRootId = insertComment(postId, null, "ACTIVE", CREATED_AT);
+        Long replyId = insertComment(postId, earlierRootId, "ACTIVE", CREATED_AT.plusMinutes(5));
+
+        // when
+        List<Comment> comments = commentMapper.findAllByPostId(postId);
+
+        // then
+        assertThat(comments).extracting(Comment::getCommentId)
+                .containsExactly(earlierRootId, replyId, laterRootId);
+    }
+
+    @Test
+    @DisplayName("작성 일시가 같으면 댓글 ID 오름차순으로 조회한다.")
+    void findAllByPostId_sameCreatedAt_returnsInCommentIdOrder() {
+        // given
+        Long firstId = insertComment(postId, null, "ACTIVE", CREATED_AT);
+        Long secondId = insertComment(postId, null, "ACTIVE", CREATED_AT);
+
+        // when
+        List<Comment> comments = commentMapper.findAllByPostId(postId);
+
+        // then
+        assertThat(comments).extracting(Comment::getCommentId)
+                .containsExactly(firstId, secondId);
+    }
+
+    @Test
+    @DisplayName("삭제된 댓글은 조회 결과에서 제외한다.")
+    void findAllByPostId_deletedComment_excludesDeleted() {
+        // given
+        Long activeId = insertComment(postId, null, "ACTIVE");
+        insertComment(postId, null, "DELETED");
+
+        // when
+        List<Comment> comments = commentMapper.findAllByPostId(postId);
+
+        // then
+        assertThat(comments).extracting(Comment::getCommentId).containsExactly(activeId);
+    }
+
+    @Test
+    @DisplayName("다른 게시글의 댓글은 조회 결과에서 제외한다.")
+    void findAllByPostId_otherPostComment_excludesOtherPost() {
+        // given
+        Long otherPostId = insertPost(memberId, zoneId);
+        Long commentId = insertComment(postId, null, "ACTIVE");
+        insertComment(otherPostId, null, "ACTIVE");
+
+        // when
+        List<Comment> comments = commentMapper.findAllByPostId(postId);
+
+        // then
+        assertThat(comments).extracting(Comment::getCommentId).containsExactly(commentId);
+    }
+
+    @Test
+    @DisplayName("댓글이 없는 게시글이면 빈 목록을 반환한다.")
+    void findAllByPostId_noComment_returnsEmptyList() {
+        // when
+        List<Comment> comments = commentMapper.findAllByPostId(postId);
+
+        // then
+        assertThat(comments).isEmpty();
+    }
+
     // ===================== updateStatus =====================
 
     @Test
@@ -418,12 +490,16 @@ class CommentMapperTest {
     }
 
     private Long insertComment(Long postId, Long parentCommentId, String status) {
+        return insertComment(postId, parentCommentId, status, CREATED_AT);
+    }
+
+    private Long insertComment(Long postId, Long parentCommentId, String status, LocalDateTime createdAt) {
         return insertAndReturnKey(
                 """
                 INSERT INTO comment (post_id, member_id, parent_comment_id, content, status, created_at, updated_at)
                 VALUES (?, ?, ?, ?, ?, ?, ?)
                 """,
-                postId, memberId, parentCommentId, "댓글 본문", status, CREATED_AT, CREATED_AT
+                postId, memberId, parentCommentId, "댓글 본문", status, createdAt, createdAt
         );
     }
 
