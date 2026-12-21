@@ -15,6 +15,8 @@ public interface CommentMapper {
 
     void updateStatus(Comment comment);
 
+    int updateContent(Comment comment);
+
     int deleteAllByParentCommentId(
             @Param("parentCommentId") Long parentCommentId,
             @Param("updatedAt") LocalDateTime updatedAt

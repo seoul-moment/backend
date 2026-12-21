@@ -220,6 +220,170 @@ class CommentServiceTest {
                 .isEqualTo(CommentError.INVALID_CONTENT);
     }
 
+    // ===================== updateComment: 원 댓글 / 대댓글 =====================
+
+    @Test
+    @DisplayName("작성자 본인이 현재 위치 Zone의 댓글을 수정하면 본문과 updated_at이 갱신되고 created_at은 유지된다.")
+    void updateComment_owner_updatesContentAndUpdatedAt() {
+        // given
+        Long commentId = insertComment(postId, null, "ACTIVE");
+
+        // when
+        commentService.updateComment(memberId, zoneId, commentId, "수정된 댓글");
+
+        // then
+        Map<String, Object> row = findComment(commentId);
+        assertThat(row.get("content")).isEqualTo("수정된 댓글");
+        assertThat(row.get("status")).isEqualTo("ACTIVE");
+        assertThat(row.get("created_at")).isEqualTo(NOW);
+        assertThat((LocalDateTime) row.get("updated_at")).isNotEqualTo(NOW);
+    }
+
+    @Test
+    @DisplayName("작성자 본인이 대댓글을 수정하면 본문만 바뀌고 부모 댓글 ID는 유지된다.")
+    void updateComment_reply_keepsParentCommentId() {
+        // given
+        Long rootId = insertComment(postId, null, "ACTIVE");
+        Long replyId = insertComment(postId, rootId, "ACTIVE");
+
+        // when
+        commentService.updateComment(memberId, zoneId, replyId, "수정된 대댓글");
+
+        // then
+        Map<String, Object> row = findComment(replyId);
+        assertThat(row.get("content")).isEqualTo("수정된 대댓글");
+        assertThat(row.get("parent_comment_id")).isEqualTo(rootId);
+    }
+
+    @Test
+    @DisplayName("댓글을 수정해도 같은 게시글의 다른 댓글 본문은 바뀌지 않는다.")
+    void updateComment_owner_keepsOtherComments() {
+        // given
+        Long commentId = insertComment(postId, null, "ACTIVE");
+        Long otherCommentId = insertComment(postId, null, "ACTIVE");
+
+        // when
+        commentService.updateComment(memberId, zoneId, commentId, "수정된 댓글");
+
+        // then
+        Map<String, Object> row = findComment(otherCommentId);
+        assertThat(row.get("content")).isEqualTo("댓글 본문");
+        assertThat(row.get("updated_at")).isEqualTo(NOW);
+    }
+
+    @Test
+    @DisplayName("본문이 정확히 500자이면 댓글이 정상 수정된다.")
+    void updateComment_content500_updatesContent() {
+        // given
+        Long commentId = insertComment(postId, null, "ACTIVE");
+        String content = "가".repeat(500);
+
+        // when
+        commentService.updateComment(memberId, zoneId, commentId, content);
+
+        // then
+        assertThat(findComment(commentId).get("content")).isEqualTo(content);
+    }
+
+    // ===================== updateComment: 작성자·Zone·대상 검증 =====================
+
+    @Test
+    @DisplayName("작성자가 아닌 회원이 댓글을 수정하면 NOT_COMMENT_OWNER 예외가 발생하고 본문이 유지된다.")
+    void updateComment_notOwner_throwsNotCommentOwner() {
+        // given
+        Long otherMemberId = insertMember("member2", "ACTIVE");
+        Long commentId = insertComment(postId, null, "ACTIVE");
+
+        // when & then
+        assertThatThrownBy(() -> commentService.updateComment(otherMemberId, zoneId, commentId, "수정된 댓글"))
+                .isInstanceOf(CoreException.class)
+                .extracting(e -> ((CoreException) e).getErrorCode())
+                .isEqualTo(CommentError.NOT_COMMENT_OWNER);
+        assertThat(findComment(commentId).get("content")).isEqualTo("댓글 본문");
+    }
+
+    @Test
+    @DisplayName("현재 위치 Zone과 게시글의 Zone이 다르면 ZONE_MISMATCH 예외가 발생하고 본문이 유지된다.")
+    void updateComment_otherZone_throwsZoneMismatch() {
+        // given
+        Long commentId = insertComment(postId, null, "ACTIVE");
+
+        // when & then
+        assertThatThrownBy(() -> commentService.updateComment(memberId, otherZoneId, commentId, "수정된 댓글"))
+                .isInstanceOf(CoreException.class)
+                .extracting(e -> ((CoreException) e).getErrorCode())
+                .isEqualTo(PostError.ZONE_MISMATCH);
+        assertThat(findComment(commentId).get("content")).isEqualTo("댓글 본문");
+    }
+
+    @Test
+    @DisplayName("삭제된 댓글을 수정하면 댓글 NOT_FOUND 예외가 발생하고 본문이 유지된다.")
+    void updateComment_deletedComment_throwsCommentNotFound() {
+        // given
+        Long deletedCommentId = insertComment(postId, null, "DELETED");
+
+        // when & then
+        assertThatThrownBy(() -> commentService.updateComment(memberId, zoneId, deletedCommentId, "수정된 댓글"))
+                .isInstanceOf(CoreException.class)
+                .extracting(e -> ((CoreException) e).getErrorCode())
+                .isEqualTo(CommentError.NOT_FOUND);
+        assertThat(findComment(deletedCommentId).get("content")).isEqualTo("댓글 본문");
+    }
+
+    @Test
+    @DisplayName("존재하지 않는 댓글을 수정하면 댓글 NOT_FOUND 예외가 발생한다.")
+    void updateComment_notExistingComment_throwsCommentNotFound() {
+        // when & then
+        assertThatThrownBy(() -> commentService.updateComment(memberId, zoneId, 999L, "수정된 댓글"))
+                .isInstanceOf(CoreException.class)
+                .extracting(e -> ((CoreException) e).getErrorCode())
+                .isEqualTo(CommentError.NOT_FOUND);
+    }
+
+    @Test
+    @DisplayName("삭제된 게시글의 ACTIVE 댓글을 수정하면 게시글 NOT_FOUND 예외가 발생한다.")
+    void updateComment_deletedPost_throwsPostNotFound() {
+        // given
+        Long deletedPostId = insertPost(memberId, zoneId, "DELETED");
+        Long commentId = insertComment(deletedPostId, null, "ACTIVE");
+
+        // when & then
+        assertThatThrownBy(() -> commentService.updateComment(memberId, zoneId, commentId, "수정된 댓글"))
+                .isInstanceOf(CoreException.class)
+                .extracting(e -> ((CoreException) e).getErrorCode())
+                .isEqualTo(PostError.NOT_FOUND);
+    }
+
+    // ===================== updateComment: 본문 검증 =====================
+
+    @Test
+    @DisplayName("본문이 500자를 초과하면 INVALID_CONTENT 예외가 발생하고 본문이 유지된다.")
+    void updateComment_contentOver500_throwsInvalidContent() {
+        // given
+        Long commentId = insertComment(postId, null, "ACTIVE");
+        String content = "가".repeat(501);
+
+        // when & then
+        assertThatThrownBy(() -> commentService.updateComment(memberId, zoneId, commentId, content))
+                .isInstanceOf(CoreException.class)
+                .extracting(e -> ((CoreException) e).getErrorCode())
+                .isEqualTo(CommentError.INVALID_CONTENT);
+        assertThat(findComment(commentId).get("content")).isEqualTo("댓글 본문");
+    }
+
+    @Test
+    @DisplayName("본문이 공백만으로 이루어져 있으면 INVALID_CONTENT 예외가 발생한다.")
+    void updateComment_blankContent_throwsInvalidContent() {
+        // given
+        Long commentId = insertComment(postId, null, "ACTIVE");
+
+        // when & then
+        assertThatThrownBy(() -> commentService.updateComment(memberId, zoneId, commentId, "   "))
+                .isInstanceOf(CoreException.class)
+                .extracting(e -> ((CoreException) e).getErrorCode())
+                .isEqualTo(CommentError.INVALID_CONTENT);
+    }
+
     // ===================== deleteComment: 원 댓글 / 대댓글 =====================
 
     @Test
@@ -361,7 +525,7 @@ class CommentServiceTest {
 
     private Map<String, Object> findComment(Long commentId) {
         return jdbcTemplate.queryForMap(
-                "SELECT post_id, member_id, parent_comment_id, content, status, updated_at FROM comment WHERE comment_id = ?",
+                "SELECT post_id, member_id, parent_comment_id, content, status, created_at, updated_at FROM comment WHERE comment_id = ?",
                 commentId);
     }
 

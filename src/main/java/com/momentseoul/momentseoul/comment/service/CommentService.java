@@ -49,6 +49,28 @@ public class CommentService {
         return comment.getCommentId();
     }
 
+    // ===================== 댓글 / 대댓글 수정 =====================
+
+    @Transactional
+    public void updateComment(Long memberId, Long zoneId, Long commentId, String content) {
+        // 1. 댓글 조회 → 없거나 삭제된 댓글이면 404
+        Comment comment = commentMapper.findById(commentId)
+                .orElseThrow(() -> new CoreException(CommentError.NOT_FOUND));
+
+        // 2. 댓글이 속한 게시글 조회 → 없거나 삭제된 글이면 404
+        Post post = postMapper.findById(comment.getPostId())
+                .orElseThrow(() -> new CoreException(PostError.NOT_FOUND));
+
+        // 3. 현재 위치 Zone 검증 → 다른 Zone의 글이면 403
+        post.validateReadableIn(zoneId);
+
+        // 4. 작성자 본인·본문(1~500자) 검증 후 본문과 수정 일시 변경 (Domain)
+        comment.update(memberId, content);
+
+        // 5. 변경된 본문과 수정 일시를 DB에 반영
+        commentMapper.updateContent(comment);
+    }
+
     // ===================== 댓글 / 대댓글 삭제 =====================
 
     @Transactional

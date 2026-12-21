@@ -167,6 +167,68 @@ class CommentMapperTest {
         assertThat(status).isEqualTo("ACTIVE");
     }
 
+    // ===================== updateContent =====================
+
+    @Test
+    @DisplayName("수정한 댓글의 본문을 반영하면 content와 updated_at이 갱신되고 1건이 반영된다.")
+    void updateContent_updatedComment_changesContentAndUpdatedAt() {
+        // given
+        Long commentId = insertComment(postId, null, "ACTIVE");
+        Comment comment = commentMapper.findById(commentId).orElseThrow();
+        comment.update(memberId, "수정된 댓글");
+
+        // when
+        int updated = commentMapper.updateContent(comment);
+
+        // then
+        assertThat(updated).isEqualTo(1);
+        Map<String, Object> row = jdbcTemplate.queryForMap(
+                "SELECT content, status, created_at, updated_at FROM comment WHERE comment_id = ?", commentId);
+        assertThat(row.get("content")).isEqualTo("수정된 댓글");
+        assertThat(row.get("status")).isEqualTo("ACTIVE");
+        assertThat((LocalDateTime) row.get("created_at")).isEqualTo(CREATED_AT);
+        assertThat((LocalDateTime) row.get("updated_at")).isAfter(CREATED_AT);
+    }
+
+    @Test
+    @DisplayName("댓글 본문을 반영해도 같은 게시글의 다른 댓글 본문은 바뀌지 않는다.")
+    void updateContent_updatedComment_doesNotAffectOtherComments() {
+        // given
+        Long commentId = insertComment(postId, null, "ACTIVE");
+        Long otherCommentId = insertComment(postId, null, "ACTIVE");
+        Comment comment = commentMapper.findById(commentId).orElseThrow();
+        comment.update(memberId, "수정된 댓글");
+
+        // when
+        commentMapper.updateContent(comment);
+
+        // then
+        Map<String, Object> row = jdbcTemplate.queryForMap(
+                "SELECT content, updated_at FROM comment WHERE comment_id = ?", otherCommentId);
+        assertThat(row.get("content")).isEqualTo("댓글 본문");
+        assertThat((LocalDateTime) row.get("updated_at")).isEqualTo(CREATED_AT);
+    }
+
+    @Test
+    @DisplayName("조회 이후 삭제된 댓글은 본문 반영 대상에서 제외되어 content와 updated_at이 유지된다.")
+    void updateContent_deletedAfterRead_keepsContentAndUpdatedAt() {
+        // given
+        Long commentId = insertComment(postId, null, "ACTIVE");
+        Comment comment = commentMapper.findById(commentId).orElseThrow();
+        comment.update(memberId, "수정된 댓글");
+        jdbcTemplate.update("UPDATE comment SET status = 'DELETED' WHERE comment_id = ?", commentId);
+
+        // when
+        int updated = commentMapper.updateContent(comment);
+
+        // then
+        assertThat(updated).isZero();
+        Map<String, Object> row = jdbcTemplate.queryForMap(
+                "SELECT content, updated_at FROM comment WHERE comment_id = ?", commentId);
+        assertThat(row.get("content")).isEqualTo("댓글 본문");
+        assertThat((LocalDateTime) row.get("updated_at")).isEqualTo(CREATED_AT);
+    }
+
     // ===================== deleteAllByParentCommentId =====================
 
     @Test

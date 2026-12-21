@@ -2,6 +2,7 @@ package com.momentseoul.momentseoul.comment.controller;
 
 import com.momentseoul.momentseoul.auth.util.JwtTokenProvider;
 import com.momentseoul.momentseoul.comment.controller.dto.request.CommentCreateRequest;
+import com.momentseoul.momentseoul.comment.controller.dto.request.CommentUpdateRequest;
 import com.momentseoul.momentseoul.comment.exception.CommentError;
 import com.momentseoul.momentseoul.global.error.CommonError;
 import com.momentseoul.momentseoul.post.exception.PostError;
@@ -30,6 +31,7 @@ import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -284,6 +286,185 @@ class CommentControllerTest {
                 .andExpect(jsonPath("$.error.code").value(CommonError.UNAUTHORIZED.getCode()));
     }
 
+    // ===================== PATCH /api/v1/comments/{commentId} =====================
+
+    @Test
+    @DisplayName("작성자 본인이 댓글을 수정하면 200 OK를 반환하고 DB에 본문과 updated_at이 갱신된다.")
+    void updateComment_owner_updatesContent() throws Exception {
+        // given
+        Long commentId = insertComment(postId, null, "ACTIVE");
+        LocalDateTime beforeUpdatedAt = (LocalDateTime) findComment(commentId).get("updated_at");
+        String body = toJson(new CommentUpdateRequest("수정된 댓글"));
+
+        // when
+        mockMvc.perform(patch("/api/v1/comments/{commentId}", commentId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
+                        .header("X-Latitude", GANGNAM_LAT)
+                        .header("X-Longitude", GANGNAM_LNG)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.result").value("SUCCESS"));
+
+        // then
+        Map<String, Object> row = findComment(commentId);
+        assertThat(row.get("content")).isEqualTo("수정된 댓글");
+        assertThat(row.get("status")).isEqualTo("ACTIVE");
+        assertThat((LocalDateTime) row.get("updated_at")).isAfter(beforeUpdatedAt);
+    }
+
+    @Test
+    @DisplayName("작성자 본인이 대댓글을 수정하면 200 OK를 반환하고 본문만 바뀌며 부모 댓글 ID는 유지된다.")
+    void updateComment_reply_keepsParentCommentId() throws Exception {
+        // given
+        Long rootId = insertComment(postId, null, "ACTIVE");
+        Long replyId = insertComment(postId, rootId, "ACTIVE");
+        String body = toJson(new CommentUpdateRequest("수정된 대댓글"));
+
+        // when
+        mockMvc.perform(patch("/api/v1/comments/{commentId}", replyId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
+                        .header("X-Latitude", GANGNAM_LAT)
+                        .header("X-Longitude", GANGNAM_LNG)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.result").value("SUCCESS"));
+
+        // then
+        Map<String, Object> row = findComment(replyId);
+        assertThat(row.get("content")).isEqualTo("수정된 대댓글");
+        assertThat(row.get("parent_comment_id")).isEqualTo(rootId);
+    }
+
+    @Test
+    @DisplayName("작성자가 아닌 회원이 댓글을 수정하면 403 상태와 C_003 에러를 반환하고 본문이 유지된다.")
+    void updateComment_notOwner_returns403() throws Exception {
+        // given
+        Long otherMemberId = insertMember("member2", gangnamZoneId);
+        Long commentId = insertComment(postId, null, otherMemberId, "ACTIVE");
+        String body = toJson(new CommentUpdateRequest("수정된 댓글"));
+
+        // when & then
+        mockMvc.perform(patch("/api/v1/comments/{commentId}", commentId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
+                        .header("X-Latitude", GANGNAM_LAT)
+                        .header("X-Longitude", GANGNAM_LNG)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.result").value("ERROR"))
+                .andExpect(jsonPath("$.error.code").value(CommentError.NOT_COMMENT_OWNER.getCode()));
+        assertThat(findComment(commentId).get("content")).isEqualTo("댓글 본문");
+    }
+    @Test
+    @DisplayName("현재 위치 Zone과 게시글의 Zone이 다르면 403 상태와 P_005 에러를 반환하고 본문이 유지된다.")
+    void updateComment_otherZone_returns403() throws Exception {
+        // given
+        Long commentId = insertComment(postId, null, "ACTIVE");
+        String body = toJson(new CommentUpdateRequest("수정된 댓글"));
+
+        // when & then
+        mockMvc.perform(patch("/api/v1/comments/{commentId}", commentId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
+                        .header("X-Latitude", MAPO_LAT)
+                        .header("X-Longitude", MAPO_LNG)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.result").value("ERROR"))
+                .andExpect(jsonPath("$.error.code").value(PostError.ZONE_MISMATCH.getCode()));
+        assertThat(findComment(commentId).get("content")).isEqualTo("댓글 본문");
+    }
+    @Test
+    @DisplayName("삭제된 댓글을 수정하면 404 상태와 C_002 에러를 반환하고 본문이 유지된다.")
+    void updateComment_deletedComment_returns404() throws Exception {
+        // given
+        Long deletedCommentId = insertComment(postId, null, "DELETED");
+        String body = toJson(new CommentUpdateRequest("수정된 댓글"));
+
+        // when & then
+        mockMvc.perform(patch("/api/v1/comments/{commentId}", deletedCommentId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
+                        .header("X-Latitude", GANGNAM_LAT)
+                        .header("X-Longitude", GANGNAM_LNG)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.result").value("ERROR"))
+                .andExpect(jsonPath("$.error.code").value(CommentError.NOT_FOUND.getCode()));
+        assertThat(findComment(deletedCommentId).get("content")).isEqualTo("댓글 본문");
+    }
+    @Test
+    @DisplayName("본문이 500자를 초과하면 400 상태와 C_001 에러를 반환하고 본문이 유지된다.")
+    void updateComment_contentOver500_returns400() throws Exception {
+        // given
+        Long commentId = insertComment(postId, null, "ACTIVE");
+        String body = toJson(new CommentUpdateRequest("가".repeat(501)));
+
+        // when & then
+        mockMvc.perform(patch("/api/v1/comments/{commentId}", commentId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
+                        .header("X-Latitude", GANGNAM_LAT)
+                        .header("X-Longitude", GANGNAM_LNG)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.result").value("ERROR"))
+                .andExpect(jsonPath("$.error.code").value(CommentError.INVALID_CONTENT.getCode()));
+        assertThat(findComment(commentId).get("content")).isEqualTo("댓글 본문");
+    }
+    @Test
+    @DisplayName("본문 없이 댓글을 수정하면 400 상태와 C_001 에러를 반환한다.")
+    void updateComment_missingContent_returns400() throws Exception {
+        // given
+        Long commentId = insertComment(postId, null, "ACTIVE");
+        String body = toJson(new CommentUpdateRequest(null));
+
+        // when & then
+        mockMvc.perform(patch("/api/v1/comments/{commentId}", commentId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
+                        .header("X-Latitude", GANGNAM_LAT)
+                        .header("X-Longitude", GANGNAM_LNG)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.result").value("ERROR"))
+                .andExpect(jsonPath("$.error.code").value(CommentError.INVALID_CONTENT.getCode()));
+    }
+    @Test
+    @DisplayName("위치 헤더 없이 댓글을 수정하면 400 상태와 Z_001 에러를 반환한다.")
+    void updateComment_missingLocationHeader_returns400() throws Exception {
+        // given
+        Long commentId = insertComment(postId, null, "ACTIVE");
+        String body = toJson(new CommentUpdateRequest("수정된 댓글"));
+
+        // when & then
+        mockMvc.perform(patch("/api/v1/comments/{commentId}", commentId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.result").value("ERROR"))
+                .andExpect(jsonPath("$.error.code").value(ZoneError.MISSING_LOCATION_HEADER.getCode()));
+    }
+    @Test
+    @DisplayName("인증 토큰 없이 댓글을 수정하면 401 상태와 UNAUTHORIZED 에러를 반환한다.")
+    void updateComment_unauthenticated_returns401() throws Exception {
+        // given
+        Long commentId = insertComment(postId, null, "ACTIVE");
+        String body = toJson(new CommentUpdateRequest("수정된 댓글"));
+
+        // when & then
+        mockMvc.perform(patch("/api/v1/comments/{commentId}", commentId)
+                        .header("X-Latitude", GANGNAM_LAT)
+                        .header("X-Longitude", GANGNAM_LNG)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.result").value("ERROR"))
+                .andExpect(jsonPath("$.error.code").value(CommonError.UNAUTHORIZED.getCode()));
+    }
     // ===================== DELETE /api/v1/comments/{commentId} =====================
 
     @Test
@@ -424,7 +605,7 @@ class CommentControllerTest {
 
     private Map<String, Object> findComment(Long commentId) {
         return jdbcTemplate.queryForMap(
-                "SELECT post_id, member_id, parent_comment_id, content, status FROM comment WHERE comment_id = ?",
+                "SELECT post_id, member_id, parent_comment_id, content, status, updated_at FROM comment WHERE comment_id = ?",
                 commentId);
     }
 
