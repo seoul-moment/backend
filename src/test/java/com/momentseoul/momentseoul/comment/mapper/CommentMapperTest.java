@@ -129,6 +129,102 @@ class CommentMapperTest {
         assertThat(found).isEmpty();
     }
 
+    // ===================== updateStatus =====================
+
+    @Test
+    @DisplayName("삭제한 댓글의 상태를 반영하면 status가 DELETED로 바뀌고 updated_at이 갱신된다.")
+    void updateStatus_deletedComment_changesStatusAndUpdatedAt() {
+        // given
+        Long commentId = insertComment(postId, null, "ACTIVE");
+        Comment comment = commentMapper.findById(commentId).orElseThrow();
+        comment.delete(memberId);
+
+        // when
+        commentMapper.updateStatus(comment);
+
+        // then
+        Map<String, Object> row = jdbcTemplate.queryForMap(
+                "SELECT status, updated_at FROM comment WHERE comment_id = ?", commentId);
+        assertThat(row.get("status")).isEqualTo("DELETED");
+        assertThat((LocalDateTime) row.get("updated_at")).isAfter(CREATED_AT);
+    }
+
+    @Test
+    @DisplayName("댓글 상태를 반영해도 같은 게시글의 다른 댓글 상태는 바뀌지 않는다.")
+    void updateStatus_deletedComment_doesNotAffectOtherComments() {
+        // given
+        Long commentId = insertComment(postId, null, "ACTIVE");
+        Long otherCommentId = insertComment(postId, null, "ACTIVE");
+        Comment comment = commentMapper.findById(commentId).orElseThrow();
+        comment.delete(memberId);
+
+        // when
+        commentMapper.updateStatus(comment);
+
+        // then
+        String status = jdbcTemplate.queryForObject(
+                "SELECT status FROM comment WHERE comment_id = ?", String.class, otherCommentId);
+        assertThat(status).isEqualTo("ACTIVE");
+    }
+
+    // ===================== deleteAllByParentCommentId =====================
+
+    @Test
+    @DisplayName("원 댓글의 대댓글을 모두 DELETED로 바꾸고 updated_at을 갱신한다.")
+    void deleteAllByParentCommentId_replies_changesAllToDeleted() {
+        // given
+        Long parentId = insertComment(postId, null, "ACTIVE");
+        insertComment(postId, parentId, "ACTIVE");
+        insertComment(postId, parentId, "ACTIVE");
+
+        // when
+        int deleted = commentMapper.deleteAllByParentCommentId(parentId, DELETED_AT);
+
+        // then
+        assertThat(deleted).isEqualTo(2);
+        List<String> statuses = jdbcTemplate.queryForList(
+                "SELECT status FROM comment WHERE parent_comment_id = ?", String.class, parentId);
+        List<LocalDateTime> updatedAts = jdbcTemplate.queryForList(
+                "SELECT updated_at FROM comment WHERE parent_comment_id = ?", LocalDateTime.class, parentId);
+        assertThat(statuses).containsOnly("DELETED");
+        assertThat(updatedAts).containsOnly(DELETED_AT);
+    }
+
+    @Test
+    @DisplayName("이미 삭제된 대댓글은 갱신 대상에서 제외되어 updated_at이 유지된다.")
+    void deleteAllByParentCommentId_alreadyDeletedReply_keepsUpdatedAt() {
+        // given
+        Long parentId = insertComment(postId, null, "ACTIVE");
+        Long deletedReplyId = insertComment(postId, parentId, "DELETED");
+
+        // when
+        int deleted = commentMapper.deleteAllByParentCommentId(parentId, DELETED_AT);
+
+        // then
+        assertThat(deleted).isZero();
+        LocalDateTime updatedAt = jdbcTemplate.queryForObject(
+                "SELECT updated_at FROM comment WHERE comment_id = ?", LocalDateTime.class, deletedReplyId);
+        assertThat(updatedAt).isEqualTo(CREATED_AT);
+    }
+
+    @Test
+    @DisplayName("다른 원 댓글의 대댓글과 원 댓글 자신은 삭제되지 않는다.")
+    void deleteAllByParentCommentId_otherParentReplyAndParentItself_areNotDeleted() {
+        // given
+        Long parentId = insertComment(postId, null, "ACTIVE");
+        Long otherParentId = insertComment(postId, null, "ACTIVE");
+        Long otherReplyId = insertComment(postId, otherParentId, "ACTIVE");
+
+        // when
+        commentMapper.deleteAllByParentCommentId(parentId, DELETED_AT);
+
+        // then
+        List<String> statuses = jdbcTemplate.queryForList(
+                "SELECT status FROM comment WHERE comment_id IN (?, ?, ?)", String.class,
+                parentId, otherParentId, otherReplyId);
+        assertThat(statuses).containsOnly("ACTIVE");
+    }
+
     // ===================== deleteAllByPostId =====================
 
     @Test

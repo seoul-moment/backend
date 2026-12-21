@@ -220,11 +220,148 @@ class CommentServiceTest {
                 .isEqualTo(CommentError.INVALID_CONTENT);
     }
 
+    // ===================== deleteComment: 원 댓글 / 대댓글 =====================
+
+    @Test
+    @DisplayName("작성자 본인이 원 댓글을 삭제하면 원 댓글과 하위 대댓글이 모두 DELETED로 바뀐다.")
+    void deleteComment_rootComment_deletesRootAndReplies() {
+        // given
+        Long otherMemberId = insertMember("member2", "ACTIVE");
+        Long rootId = insertComment(postId, null, "ACTIVE");
+        Long myReplyId = insertComment(postId, rootId, "ACTIVE");
+        Long otherReplyId = insertComment(postId, rootId, otherMemberId, "ACTIVE");
+
+        // when
+        commentService.deleteComment(memberId, zoneId, rootId);
+
+        // then
+        assertThat(findComment(rootId).get("status")).isEqualTo("DELETED");
+        assertThat(findComment(myReplyId).get("status")).isEqualTo("DELETED");
+        assertThat(findComment(otherReplyId).get("status")).isEqualTo("DELETED");
+    }
+
+    @Test
+    @DisplayName("원 댓글을 삭제하면 하위 대댓글의 updated_at이 원 댓글의 삭제 시각과 같게 갱신된다.")
+    void deleteComment_rootComment_repliesShareDeletedAt() {
+        // given
+        Long rootId = insertComment(postId, null, "ACTIVE");
+        Long replyId = insertComment(postId, rootId, "ACTIVE");
+
+        // when
+        commentService.deleteComment(memberId, zoneId, rootId);
+
+        // then
+        Object rootUpdatedAt = findComment(rootId).get("updated_at");
+        assertThat(rootUpdatedAt).isNotEqualTo(NOW);
+        assertThat(findComment(replyId).get("updated_at")).isEqualTo(rootUpdatedAt);
+    }
+
+    @Test
+    @DisplayName("원 댓글을 삭제해도 다른 원 댓글과 그 대댓글은 삭제되지 않는다.")
+    void deleteComment_rootComment_keepsOtherRootAndReplies() {
+        // given
+        Long rootId = insertComment(postId, null, "ACTIVE");
+        Long otherRootId = insertComment(postId, null, "ACTIVE");
+        Long otherReplyId = insertComment(postId, otherRootId, "ACTIVE");
+
+        // when
+        commentService.deleteComment(memberId, zoneId, rootId);
+
+        // then
+        assertThat(findComment(otherRootId).get("status")).isEqualTo("ACTIVE");
+        assertThat(findComment(otherReplyId).get("status")).isEqualTo("ACTIVE");
+    }
+
+    @Test
+    @DisplayName("작성자 본인이 대댓글을 삭제하면 해당 대댓글만 DELETED로 바뀌고 원 댓글과 다른 대댓글은 유지된다.")
+    void deleteComment_reply_deletesOnlyReply() {
+        // given
+        Long rootId = insertComment(postId, null, "ACTIVE");
+        Long replyId = insertComment(postId, rootId, "ACTIVE");
+        Long otherReplyId = insertComment(postId, rootId, "ACTIVE");
+
+        // when
+        commentService.deleteComment(memberId, zoneId, replyId);
+
+        // then
+        assertThat(findComment(replyId).get("status")).isEqualTo("DELETED");
+        assertThat(findComment(rootId).get("status")).isEqualTo("ACTIVE");
+        assertThat(findComment(otherReplyId).get("status")).isEqualTo("ACTIVE");
+    }
+
+    // ===================== deleteComment: 작성자·Zone·대상 검증 =====================
+
+    @Test
+    @DisplayName("작성자가 아닌 회원이 댓글을 삭제하면 NOT_COMMENT_OWNER 예외가 발생하고 댓글이 유지된다.")
+    void deleteComment_notOwner_throwsNotCommentOwner() {
+        // given
+        Long otherMemberId = insertMember("member2", "ACTIVE");
+        Long commentId = insertComment(postId, null, "ACTIVE");
+
+        // when & then
+        assertThatThrownBy(() -> commentService.deleteComment(otherMemberId, zoneId, commentId))
+                .isInstanceOf(CoreException.class)
+                .extracting(e -> ((CoreException) e).getErrorCode())
+                .isEqualTo(CommentError.NOT_COMMENT_OWNER);
+        assertThat(findComment(commentId).get("status")).isEqualTo("ACTIVE");
+    }
+
+    @Test
+    @DisplayName("현재 위치 Zone과 게시글의 Zone이 다르면 ZONE_MISMATCH 예외가 발생하고 댓글이 유지된다.")
+    void deleteComment_otherZone_throwsZoneMismatch() {
+        // given
+        Long commentId = insertComment(postId, null, "ACTIVE");
+
+        // when & then
+        assertThatThrownBy(() -> commentService.deleteComment(memberId, otherZoneId, commentId))
+                .isInstanceOf(CoreException.class)
+                .extracting(e -> ((CoreException) e).getErrorCode())
+                .isEqualTo(PostError.ZONE_MISMATCH);
+        assertThat(findComment(commentId).get("status")).isEqualTo("ACTIVE");
+    }
+
+    @Test
+    @DisplayName("이미 삭제된 댓글을 삭제하면 댓글 NOT_FOUND 예외가 발생한다.")
+    void deleteComment_deletedComment_throwsCommentNotFound() {
+        // given
+        Long deletedCommentId = insertComment(postId, null, "DELETED");
+
+        // when & then
+        assertThatThrownBy(() -> commentService.deleteComment(memberId, zoneId, deletedCommentId))
+                .isInstanceOf(CoreException.class)
+                .extracting(e -> ((CoreException) e).getErrorCode())
+                .isEqualTo(CommentError.NOT_FOUND);
+    }
+
+    @Test
+    @DisplayName("존재하지 않는 댓글을 삭제하면 댓글 NOT_FOUND 예외가 발생한다.")
+    void deleteComment_notExistingComment_throwsCommentNotFound() {
+        // when & then
+        assertThatThrownBy(() -> commentService.deleteComment(memberId, zoneId, 999L))
+                .isInstanceOf(CoreException.class)
+                .extracting(e -> ((CoreException) e).getErrorCode())
+                .isEqualTo(CommentError.NOT_FOUND);
+    }
+
+    @Test
+    @DisplayName("삭제된 게시글의 ACTIVE 댓글을 삭제하면 게시글 NOT_FOUND 예외가 발생한다.")
+    void deleteComment_deletedPost_throwsPostNotFound() {
+        // given
+        Long deletedPostId = insertPost(memberId, zoneId, "DELETED");
+        Long commentId = insertComment(deletedPostId, null, "ACTIVE");
+
+        // when & then
+        assertThatThrownBy(() -> commentService.deleteComment(memberId, zoneId, commentId))
+                .isInstanceOf(CoreException.class)
+                .extracting(e -> ((CoreException) e).getErrorCode())
+                .isEqualTo(PostError.NOT_FOUND);
+    }
+
     // ===================== 테스트 데이터 헬퍼 =====================
 
     private Map<String, Object> findComment(Long commentId) {
         return jdbcTemplate.queryForMap(
-                "SELECT post_id, member_id, parent_comment_id, content, status FROM comment WHERE comment_id = ?",
+                "SELECT post_id, member_id, parent_comment_id, content, status, updated_at FROM comment WHERE comment_id = ?",
                 commentId);
     }
 
@@ -265,12 +402,16 @@ class CommentServiceTest {
     }
 
     private Long insertComment(Long targetPostId, Long parentCommentId, String status) {
+        return insertComment(targetPostId, parentCommentId, memberId, status);
+    }
+
+    private Long insertComment(Long targetPostId, Long parentCommentId, Long writerId, String status) {
         return insertAndReturnKey(
                 """
                 INSERT INTO comment (post_id, member_id, parent_comment_id, content, status, created_at, updated_at)
                 VALUES (?, ?, ?, ?, ?, ?, ?)
                 """,
-                targetPostId, memberId, parentCommentId, "댓글 본문", status, NOW, NOW
+                targetPostId, writerId, parentCommentId, "댓글 본문", status, NOW, NOW
         );
     }
 
