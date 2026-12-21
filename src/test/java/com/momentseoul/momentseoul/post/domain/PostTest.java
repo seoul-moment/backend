@@ -247,18 +247,21 @@ class PostTest {
     }
 
     @Test
-    @DisplayName("작성자가 게시글을 삭제하면 상태가 DELETED로 변경된다.")
-    void delete_owner_changesStatusToDeleted() {
+    @DisplayName("작성자가 같은 Zone에서 게시글을 삭제하면 상태가 DELETED로 변경되고 수정 일시가 갱신된다.")
+    void delete_ownerInSameZone_changesStatusToDeletedAndUpdatesUpdatedAt() {
         // given
         Post post = createPersistedPost(100L);
+        LocalDateTime pastTime = LocalDateTime.of(2026, 1, 1, 0, 0);
+        ReflectionTestUtils.setField(post, "updatedAt", pastTime);
 
         // when
-        post.delete(WRITER_ID);
+        post.delete(WRITER_ID, POST_ZONE_ID);
 
         // then
         assertThat(post.getStatus()).isEqualTo(PostStatus.DELETED);
         assertThat(post.isDeleted()).isTrue();
         assertThat(post.isActive()).isFalse();
+        assertThat(post.getUpdatedAt()).isAfter(pastTime);
     }
 
     @Test
@@ -268,10 +271,23 @@ class PostTest {
         Post post = createPersistedPost(100L);
 
         // when & then
-        assertThatThrownBy(() -> post.delete(OTHER_MEMBER_ID))
+        assertThatThrownBy(() -> post.delete(OTHER_MEMBER_ID, POST_ZONE_ID))
                 .isInstanceOf(CoreException.class)
                 .extracting(e -> ((CoreException) e).getErrorCode())
                 .isEqualTo(PostError.NOT_POST_OWNER);
+    }
+
+    @Test
+    @DisplayName("현재 위치 Zone이 게시글의 Zone과 다르면 삭제 시 ZONE_MISMATCH 예외가 발생한다.")
+    void delete_differentZone_throwsZoneMismatch() {
+        // given
+        Post post = createPersistedPost(100L);
+
+        // when & then
+        assertThatThrownBy(() -> post.delete(WRITER_ID, OTHER_ZONE_ID))
+                .isInstanceOf(CoreException.class)
+                .extracting(e -> ((CoreException) e).getErrorCode())
+                .isEqualTo(PostError.ZONE_MISMATCH);
     }
 
     @Test
@@ -281,7 +297,20 @@ class PostTest {
         Post post = createDeletedPost(100L);
 
         // when & then
-        assertThatThrownBy(() -> post.delete(WRITER_ID))
+        assertThatThrownBy(() -> post.delete(WRITER_ID, POST_ZONE_ID))
+                .isInstanceOf(CoreException.class)
+                .extracting(e -> ((CoreException) e).getErrorCode())
+                .isEqualTo(PostError.NOT_FOUND);
+    }
+
+    @Test
+    @DisplayName("이미 삭제된 게시글을 다른 Zone에서 삭제하면 ZONE_MISMATCH가 아닌 NOT_FOUND 예외가 발생한다.")
+    void delete_deletedPostInOtherZone_throwsNotFound() {
+        // given
+        Post post = createDeletedPost(100L);
+
+        // when & then
+        assertThatThrownBy(() -> post.delete(WRITER_ID, OTHER_ZONE_ID))
                 .isInstanceOf(CoreException.class)
                 .extracting(e -> ((CoreException) e).getErrorCode())
                 .isEqualTo(PostError.NOT_FOUND);
@@ -331,7 +360,7 @@ class PostTest {
 
     private Post createDeletedPost(Long postId) {
         Post post = createPersistedPost(postId);
-        post.delete(WRITER_ID);
+        post.delete(WRITER_ID, POST_ZONE_ID);
         return post;
     }
 }

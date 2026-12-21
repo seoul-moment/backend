@@ -17,6 +17,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.jdbc.support.KeyHolder;
+import org.springframework.test.util.ReflectionTestUtils;
 
 @RepositoryTest
 @RequiredArgsConstructor
@@ -266,6 +267,202 @@ class MemberMapperTest {
         assertThat(saved.getZoneId()).isNull();
         assertThat(saved.getGender()).isEqualTo(Gender.FEMALE);
         assertThat(saved.getStatus()).isEqualTo(MemberStatus.ACTIVE);
+    }
+
+    @Test
+    @DisplayName("회원의 닉네임을 수정하면 대상 회원의 닉네임과 수정 일시만 DB에 반영된다.")
+    void updateNickname_existingMember_updatesNicknameAndUpdatedAtInDb() {
+        // given
+        Long targetMemberId = insertMember("target@example.com", "기존닉네임", "ACTIVE");
+        Long otherMemberId = insertMember("other@example.com", "다른유저", "ACTIVE");
+        LocalDateTime pastTime = LocalDateTime.of(2025, 1, 1, 0, 0);
+        jdbcTemplate.update(
+                "UPDATE member SET updated_at = ? WHERE member_id = ?",
+                pastTime, targetMemberId
+        );
+
+        Member member = memberMapper.findById(targetMemberId).orElseThrow();
+        member.changeNickname("변경닉네임");
+
+        // when
+        memberMapper.updateNickname(member);
+
+        // then
+        Member updated = memberMapper.findById(targetMemberId).orElseThrow();
+        assertThat(updated.getNickname()).isEqualTo("변경닉네임");
+        assertThat(updated.getUpdatedAt()).isAfter(pastTime);
+
+        Member other = memberMapper.findById(otherMemberId).orElseThrow();
+        assertThat(other.getNickname()).isEqualTo("다른유저");
+    }
+
+    @Test
+    @DisplayName("활성 회원의 비밀번호를 변경하면 1을 반환하고 DB의 비밀번호와 수정 일시가 갱신된다.")
+    void updatePassword_activeMember_updatesPasswordAndUpdatedAt() {
+        // given
+        Long memberId = insertMember("user@example.com", "모먼트유저", "ACTIVE");
+        LocalDateTime previousUpdatedAt = LocalDateTime.of(2025, 1, 1, 0, 0);
+        jdbcTemplate.update(
+                "UPDATE member SET updated_at = ? WHERE member_id = ?",
+                previousUpdatedAt, memberId
+        );
+        Member member = memberMapper.findById(memberId).orElseThrow();
+        member.changePassword("$2a$10$newEncodedPassword");
+
+        // when
+        int updated = memberMapper.updatePassword(member);
+
+        // then
+        assertThat(updated).isEqualTo(1);
+        Member reloaded = memberMapper.findById(memberId).orElseThrow();
+        assertThat(reloaded.getPassword()).isEqualTo("$2a$10$newEncodedPassword");
+        assertThat(reloaded.getUpdatedAt()).isAfter(previousUpdatedAt);
+    }
+
+    @Test
+    @DisplayName("비활성(INACTIVE) 회원의 비밀번호를 변경하려 하면 0을 반환하고 DB의 비밀번호가 유지된다.")
+    void updatePassword_inactiveMember_returnsZeroAndDoesNotUpdate() {
+        // given
+        Long memberId = insertMember("user@example.com", "모먼트유저", "ACTIVE");
+        Member member = memberMapper.findById(memberId).orElseThrow();
+        jdbcTemplate.update(
+                "UPDATE member SET status = 'INACTIVE', deleted_at = NOW() WHERE member_id = ?",
+                memberId
+        );
+        member.changePassword("$2a$10$newEncodedPassword");
+
+        // when
+        int updated = memberMapper.updatePassword(member);
+
+        // then
+        assertThat(updated).isEqualTo(0);
+        Member reloaded = memberMapper.findById(memberId).orElseThrow();
+        assertThat(reloaded.getPassword()).isEqualTo("$2a$10$encodedPassword");
+    }
+
+    @Test
+    @DisplayName("존재하지 않는 회원의 비밀번호를 변경하려 하면 0을 반환한다.")
+    void updatePassword_nonExistingMember_returnsZero() {
+        // given
+        Member member = Member.create(
+                "ghost@example.com",
+                "없는유저",
+                "$2a$10$newEncodedPassword",
+                LocalDate.of(1998, 5, 10),
+                Gender.MALE,
+                null
+        );
+
+        // when
+        int updated = memberMapper.updatePassword(member);
+
+        // then
+        assertThat(updated).isEqualTo(0);
+    }
+
+    @Test
+    @DisplayName("존재하는 회원의 프로필 이미지를 수정하면 DB의 profile_image_url과 updated_at이 갱신된다.")
+    void updateProfileImage_existingMember_updatesProfileImageUrlAndUpdatedAt() {
+        // given
+        Long memberId = insertMember("profile@example.com", "프로필유저", "ACTIVE");
+        LocalDateTime initialUpdatedAt = LocalDateTime.of(2026, 1, 1, 0, 0);
+        jdbcTemplate.update(
+                "UPDATE member SET updated_at = ? WHERE member_id = ?",
+                initialUpdatedAt, memberId
+        );
+        Member member = memberMapper.findById(memberId).orElseThrow();
+        String newUrl = "https://images.momentseoul.site/moment-seoul-images/550e8400-e29b-41d4-a716-446655440000.jpg";
+        member.changeProfileImage(newUrl);
+
+        // when
+        int updatedRows = memberMapper.updateProfileImage(member);
+
+        // then
+        assertThat(updatedRows).isEqualTo(1);
+        Member reloaded = memberMapper.findById(memberId).orElseThrow();
+        assertThat(reloaded.getProfileImageUrl()).isEqualTo(newUrl);
+        assertThat(reloaded.getUpdatedAt()).isAfter(initialUpdatedAt);
+    }
+
+    @Test
+    @DisplayName("존재하지 않는 회원의 프로필 이미지를 수정하면 0건을 반환한다.")
+    void updateProfileImage_nonExistingMember_returnsZero() {
+        // given
+        Member member = Member.create(
+                "ghost@example.com",
+                "없는유저",
+                "$2a$10$encodedPassword",
+                LocalDate.of(1998, 5, 10),
+                Gender.MALE,
+                null
+        );
+        ReflectionTestUtils.setField(member, "memberId", 999L);
+        member.changeProfileImage("https://images.momentseoul.site/moment-seoul-images/550e8400-e29b-41d4-a716-446655440000.jpg");
+
+        // when
+        int updatedRows = memberMapper.updateProfileImage(member);
+
+        // then
+        assertThat(updatedRows).isZero();
+    }
+
+    @Test
+    @DisplayName("활성 회원의 탈퇴 정보를 업데이트하면 1을 반환하고 익명화 정보·상태·탈퇴 일시가 DB에 반영된다.")
+    void updateWithdrawal_activeMember_updatesAnonymizedFieldsAndStatus() {
+        // given
+        Long memberId = insertMember("active@example.com", "활성유저", "ACTIVE");
+        Member member = memberMapper.findById(memberId).orElseThrow();
+        member.withdraw();
+
+        // when
+        int updated = memberMapper.updateWithdrawal(member);
+
+        // then
+        assertThat(updated).isEqualTo(1);
+        Member reloaded = memberMapper.findById(memberId).orElseThrow();
+        assertThat(reloaded.getEmail()).isEqualTo("withdrawn_" + memberId);
+        assertThat(reloaded.getNickname()).isEqualTo("withdrawn_" + memberId);
+        assertThat(reloaded.getStatus()).isEqualTo(MemberStatus.INACTIVE);
+        assertThat(reloaded.getDeletedAt()).isNotNull();
+    }
+
+    @Test
+    @DisplayName("이미 비활성(INACTIVE)인 회원의 탈퇴 업데이트를 시도하면 0을 반환하고 기존 값이 유지된다.")
+    void updateWithdrawal_alreadyInactiveMember_returnsZeroAndKeepsExistingValues() {
+        // given
+        Long memberId = insertMember("inactive@example.com", "탈퇴유저", "INACTIVE");
+        Member withdrawalCandidate = Member.create(
+                "temp@example.com", "임시유저", "$2a$10$encodedPassword", LocalDate.of(1998, 5, 10), Gender.MALE, null
+        );
+        ReflectionTestUtils.setField(withdrawalCandidate, "memberId", memberId);
+        withdrawalCandidate.withdraw();
+
+        // when
+        int updated = memberMapper.updateWithdrawal(withdrawalCandidate);
+
+        // then
+        assertThat(updated).isZero();
+        Member reloaded = memberMapper.findById(memberId).orElseThrow();
+        assertThat(reloaded.getEmail()).isEqualTo("inactive@example.com");
+        assertThat(reloaded.getNickname()).isEqualTo("탈퇴유저");
+        assertThat(reloaded.getStatus()).isEqualTo(MemberStatus.INACTIVE);
+    }
+
+    @Test
+    @DisplayName("존재하지 않는 회원 ID로 탈퇴 업데이트를 시도하면 0을 반환한다.")
+    void updateWithdrawal_nonExistingMember_returnsZero() {
+        // given
+        Member nonExisting = Member.create(
+                "ghost@example.com", "없는유저", "$2a$10$encodedPassword", LocalDate.of(1998, 5, 10), Gender.MALE, null
+        );
+        ReflectionTestUtils.setField(nonExisting, "memberId", 999999L);
+        nonExisting.withdraw();
+
+        // when
+        int updated = memberMapper.updateWithdrawal(nonExisting);
+
+        // then
+        assertThat(updated).isZero();
     }
 
     private Long insertMember(String email, String nickname, String status) {

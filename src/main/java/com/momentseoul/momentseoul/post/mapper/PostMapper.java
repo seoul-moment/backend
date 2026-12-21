@@ -19,4 +19,20 @@ public interface PostMapper {
             @Param("memberId") Long memberId,
             @Param("zoneId") Long zoneId
     );
+
+    Optional<Post> findById(@Param("postId") Long postId);
+
+    List<String> findImageUrlsByPostId(@Param("postId") Long postId);
+
+    List<Post> findFeed(
+            @Param("zoneId") Long zoneId,
+            @Param("cursor") Long cursor,
+            @Param("limit") int limit
+    );
+
+    int updateStatus(Post post);
+
+    int updateContent(Post post);
+
+    void deleteImagesByPostId(@Param("postId") Long postId);
 }

@@ -48,4 +48,37 @@
         #{zoneId}, #{status}, #{createdAt}, #{updatedAt})
     </insert>
 
+    <update id="updateNickname">
+        UPDATE member
+        SET nickname = #{nickname},
+            updated_at = #{updatedAt}
+        WHERE member_id = #{memberId}
+    </update>
+
+    <update id="updatePassword">
+        UPDATE member
+        SET password = #{password},
+            updated_at = #{updatedAt}
+        WHERE member_id = #{memberId}
+          AND status = 'ACTIVE'
+    </update>
+
+    <update id="updateProfileImage">
+        UPDATE member
+        SET profile_image_url = #{profileImageUrl},
+            updated_at = #{updatedAt}
+        WHERE member_id = #{memberId}
+    </update>
+
+    <update id="updateWithdrawal">
+        UPDATE member
+        SET email = #{email},
+            nickname = #{nickname},
+            status = #{status},
+            deleted_at = #{deletedAt},
+            updated_at = #{updatedAt}
+        WHERE member_id = #{memberId}
+          AND status = 'ACTIVE'
+    </update>
+
 </mapper>

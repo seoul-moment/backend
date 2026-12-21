@@ -1,12 +1,19 @@
 package com.momentseoul.momentseoul.member.service;
 
+import com.momentseoul.momentseoul.auth.infrastructure.AccessTokenBlacklistRepository;
+import com.momentseoul.momentseoul.auth.infrastructure.RefreshTokenRepository;
 import com.momentseoul.momentseoul.global.error.CoreException;
+import com.momentseoul.momentseoul.image.util.ImageUrlValidator;
+import com.momentseoul.momentseoul.member.controller.dto.response.MemberProfileResponse;
 import com.momentseoul.momentseoul.member.domain.Gender;
 import com.momentseoul.momentseoul.member.domain.Member;
 import com.momentseoul.momentseoul.member.exception.MemberError;
 import com.momentseoul.momentseoul.member.mapper.MemberMapper;
+import com.momentseoul.momentseoul.postlike.mapper.PostLikeMapper;
 import com.momentseoul.momentseoul.zone.domain.Zone;
+import com.momentseoul.momentseoul.zone.mapper.ZoneMapper;
 import com.momentseoul.momentseoul.zone.resolver.CurrentLocation;
+import java.time.Duration;
 import java.time.LocalDate;
 import lombok.RequiredArgsConstructor;
 import org.springframework.dao.DuplicateKeyException;
@@ -20,7 +27,21 @@ import org.springframework.transaction.annotation.Transactional;
 public class MemberService {
 
     private final MemberMapper memberMapper;
+    private final ZoneMapper zoneMapper;
+    private final PostLikeMapper postLikeMapper;
     private final PasswordEncoder passwordEncoder;
+    private final RefreshTokenRepository refreshTokenRepository;
+    private final AccessTokenBlacklistRepository accessTokenBlacklistRepository;
+    private final ImageUrlValidator imageUrlValidator;
+
+    public MemberProfileResponse getProfile(Long memberId) {
+        Member member = memberMapper.findById(memberId)
+                .orElseThrow(() -> new CoreException(MemberError.NOT_FOUND));
+        member.validateActive();
+
+        String zoneName = findZoneName(member.getZoneId());
+        return MemberProfileResponse.of(member, zoneName);
+    }
 
     public boolean isEmailAvailable(String email) {
         Member.validateEmail(email);
@@ -68,6 +89,105 @@ public class MemberService {
         return member.getMemberId();
     }
 
+    @Transactional
+    public void changeNickname(Long memberId, String nickname) {
+        Member.validateNickname(nickname);
+
+        Member member = memberMapper.findById(memberId)
+                .orElseThrow(() -> new CoreException(MemberError.NOT_FOUND));
+        member.validateActive();
+
+        if (memberMapper.existsByNicknameAndMemberIdNot(nickname, memberId)) {
+            throw new CoreException(MemberError.DUPLICATE_NICKNAME);
+        }
+
+        member.changeNickname(nickname);
+        updateMemberNickname(member);
+    }
+
+    @Transactional
+    public void changePassword(
+            Long memberId,
+            String currentPassword,
+            String newPassword,
+            String accessTokenJti,
+            Duration accessTokenRemainingValidity
+    ) {
+        Member member = memberMapper.findById(memberId)
+                .orElseThrow(() -> new CoreException(MemberError.NOT_FOUND));
+        member.validateActive();
+
+        if (currentPassword == null || currentPassword.isEmpty()
+                || !passwordEncoder.matches(currentPassword, member.getPassword())) {
+            throw new CoreException(MemberError.PASSWORD_MISMATCH);
+        }
+
+        Member.validatePassword(newPassword);
+        if (newPassword.equals(currentPassword) || passwordEncoder.matches(newPassword, member.getPassword())) {
+            throw new CoreException(MemberError.SAME_AS_CURRENT_PASSWORD);
+        }
+
+        String encodedNewPassword = passwordEncoder.encode(newPassword);
+        member.changePassword(encodedNewPassword);
+        if (memberMapper.updatePassword(member) == 0) {
+            throw new CoreException(MemberError.INACTIVE_MEMBER);
+        }
+
+        refreshTokenRepository.deleteByMemberId(memberId);
+        accessTokenBlacklistRepository.blacklist(accessTokenJti, accessTokenRemainingValidity);
+    }
+
+    @Transactional
+    public String changeProfileImage(Long memberId, String profileImageUrl) {
+        if (profileImageUrl != null) {
+            imageUrlValidator.validate(profileImageUrl);
+        }
+
+        Member member = memberMapper.findById(memberId)
+                .orElseThrow(() -> new CoreException(MemberError.NOT_FOUND));
+
+        member.changeProfileImage(profileImageUrl);
+        memberMapper.updateProfileImage(member);
+        return member.getProfileImageUrl();
+    }
+
+    @Transactional
+    public void withdraw(
+            Long memberId,
+            String rawPassword,
+            String accessTokenJti,
+            Duration accessTokenRemainingValidity
+    ) {
+        Member member = memberMapper.findById(memberId)
+                .orElseThrow(() -> new CoreException(MemberError.NOT_FOUND));
+        member.validateActive();
+        verifyPassword(rawPassword, member.getPassword());
+
+        member.withdraw();
+        if (memberMapper.updateWithdrawal(member) == 0) {
+            throw new CoreException(MemberError.INACTIVE_MEMBER);
+        }
+        postLikeMapper.deleteAllByMemberId(memberId);
+
+        refreshTokenRepository.deleteByMemberId(memberId);
+        accessTokenBlacklistRepository.blacklist(accessTokenJti, accessTokenRemainingValidity);
+    }
+
+    private void verifyPassword(String rawPassword, String encodedPassword) {
+        if (rawPassword == null || rawPassword.isBlank() || !passwordEncoder.matches(rawPassword, encodedPassword)) {
+            throw new CoreException(MemberError.PASSWORD_MISMATCH);
+        }
+    }
+
+    private String findZoneName(Long zoneId) {
+        if (zoneId == null) {
+            return null;
+        }
+        return zoneMapper.findById(zoneId)
+                .map(Zone::getZoneName)
+                .orElse(null);
+    }
+
     private void verifySelectedZone(Long zoneId, CurrentLocation location) {
         Zone currentZone = (location == null ? CurrentLocation.empty() : location).requireZone();
         if (!currentZone.getZoneId().equals(zoneId)) {
@@ -83,6 +203,18 @@ public class MemberService {
             if (message != null && message.contains("uk_member_email")) {
                 throw new CoreException(MemberError.DUPLICATE_EMAIL);
             }
+            if (message != null && message.contains("uk_member_nickname")) {
+                throw new CoreException(MemberError.DUPLICATE_NICKNAME);
+            }
+            throw e;
+        }
+    }
+
+    private void updateMemberNickname(Member member) {
+        try {
+            memberMapper.updateNickname(member);
+        } catch (DuplicateKeyException e) {
+            String message = e.getMostSpecificCause().getMessage();
             if (message != null && message.contains("uk_member_nickname")) {
                 throw new CoreException(MemberError.DUPLICATE_NICKNAME);
             }

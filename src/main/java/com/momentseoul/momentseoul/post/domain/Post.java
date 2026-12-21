@@ -77,9 +77,10 @@ public class Post {
         this.updatedAt = LocalDateTime.now();
     }
 
-    public void delete(Long requesterId) {
+    public void delete(Long requesterId, Long currentZoneId) {
         validateActive();
         validateOwner(requesterId);
+        validateSameZone(currentZoneId);
         this.status = PostStatus.DELETED;
         this.updatedAt = LocalDateTime.now();
     }

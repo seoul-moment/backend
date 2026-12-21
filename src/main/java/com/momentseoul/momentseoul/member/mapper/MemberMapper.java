@@ -22,4 +22,12 @@ public interface MemberMapper {
     Optional<Member> findByEmail(@Param("email") String email);
 
     void save(Member member);
+
+    void updateNickname(Member member);
+
+    int updatePassword(Member member);
+
+    int updateProfileImage(Member member);
+
+    int updateWithdrawal(Member member);
 }

@@ -5,8 +5,11 @@ import com.momentseoul.momentseoul.global.swagger.ApiErrorCodes;
 import com.momentseoul.momentseoul.image.exception.ImageError;
 import com.momentseoul.momentseoul.member.exception.MemberError;
 import com.momentseoul.momentseoul.post.controller.dto.request.PostCreateRequest;
+import com.momentseoul.momentseoul.post.controller.dto.request.PostUpdateRequest;
 import com.momentseoul.momentseoul.post.controller.dto.response.PostAvailabilityResponse;
 import com.momentseoul.momentseoul.post.controller.dto.response.PostCreateResponse;
+import com.momentseoul.momentseoul.post.controller.dto.response.PostDetailResponse;
+import com.momentseoul.momentseoul.post.controller.dto.response.PostFeedResponse;
 import com.momentseoul.momentseoul.post.exception.PostError;
 import com.momentseoul.momentseoul.zone.domain.Zone;
 import com.momentseoul.momentseoul.zone.exception.ZoneError;
@@ -65,5 +68,105 @@ public interface PostControllerDoc {
             @Parameter(hidden = true) Long memberId,
             @Parameter(hidden = true) CurrentLocation location,
             PostCreateRequest request
+    );
+
+    @Operation(
+            summary = "피드 목록 조회",
+            description = "현재 위치 Zone의 게시글을 최신순으로 조회합니다. 첫 페이지는 cursor 없이 요청하고, "
+                    + "다음 페이지는 응답의 nextCursor를 cursor로 전달합니다. hasNext가 false면 마지막 페이지입니다. "
+                    + "삭제된 게시글은 제외되며 작성 위치 좌표는 반환하지 않습니다."
+    )
+    @Parameters({
+            @Parameter(in = ParameterIn.HEADER, name = "X-Latitude", required = true,
+                    description = "현재 위치 위도", example = "37.4979", schema = @Schema(type = "number")),
+            @Parameter(in = ParameterIn.HEADER, name = "X-Longitude", required = true,
+                    description = "현재 위치 경도", example = "127.0276", schema = @Schema(type = "number"))
+    })
+    @ApiResponse(responseCode = "200", description = "피드 목록 조회 성공")
+    @ApiErrorCodes(
+            member = {MemberError.NOT_FOUND},
+            zone = {ZoneError.MISSING_LOCATION_HEADER, ZoneError.INVALID_COORDINATE, ZoneError.OUT_OF_SERVICE_AREA},
+            common = {CommonError.UNAUTHORIZED, CommonError.INVALID_REQUEST}
+    )
+    com.momentseoul.momentseoul.global.response.ApiResponse<PostFeedResponse> getFeed(
+            @Parameter(hidden = true) Long memberId,
+            @Parameter(hidden = true) Zone zone,
+            @Parameter(description = "이전 페이지 마지막 게시글 ID (첫 페이지는 생략)", example = "120") Long cursor,
+            @Parameter(description = "조회할 게시글 수 (1~50, 기본 20)", example = "20") int size
+    );
+
+    @Operation(
+            summary = "게시글 상세 조회",
+            description = "현재 위치 Zone에 속한 게시글의 상세 정보를 조회합니다. "
+                    + "현재 위치 Zone과 게시글의 Zone이 다르면 조회할 수 없으며 작성 위치 좌표는 반환하지 않습니다."
+    )
+    @Parameters({
+            @Parameter(in = ParameterIn.HEADER, name = "X-Latitude", required = true,
+                    description = "현재 위치 위도", example = "37.4979", schema = @Schema(type = "number")),
+            @Parameter(in = ParameterIn.HEADER, name = "X-Longitude", required = true,
+                    description = "현재 위치 경도", example = "127.0276", schema = @Schema(type = "number"))
+    })
+    @ApiResponse(responseCode = "200", description = "게시글 상세 조회 성공")
+    @ApiErrorCodes(
+            post = {PostError.NOT_FOUND, PostError.ZONE_MISMATCH},
+            member = {MemberError.NOT_FOUND},
+            zone = {ZoneError.MISSING_LOCATION_HEADER, ZoneError.INVALID_COORDINATE, ZoneError.OUT_OF_SERVICE_AREA},
+            common = {CommonError.UNAUTHORIZED}
+    )
+    com.momentseoul.momentseoul.global.response.ApiResponse<PostDetailResponse> getPost(
+            @Parameter(hidden = true) Long memberId,
+            @Parameter(hidden = true) Zone zone,
+            @Parameter(description = "게시글 ID", example = "1") Long postId
+    );
+
+    @Operation(
+            summary = "게시글 수정",
+            description = "작성자 본인이 현재 위치 Zone에 속한 게시글의 본문과 이미지 목록을 수정합니다. "
+                    + "이미지 목록은 요청한 목록으로 전체 교체되며, 작성 위치·Zone·주민/방문객 구분은 변경되지 않습니다. "
+                    + "요청자가 작성자가 아니거나 현재 위치 Zone과 게시글의 Zone이 다르면 수정할 수 없습니다."
+    )
+    @Parameters({
+            @Parameter(in = ParameterIn.HEADER, name = "X-Latitude", required = true,
+                    description = "현재 위치 위도", example = "37.4979", schema = @Schema(type = "number")),
+            @Parameter(in = ParameterIn.HEADER, name = "X-Longitude", required = true,
+                    description = "현재 위치 경도", example = "127.0276", schema = @Schema(type = "number"))
+    })
+    @ApiResponse(responseCode = "200", description = "게시글 수정 성공")
+    @ApiErrorCodes(
+            post = {PostError.NOT_FOUND, PostError.NOT_POST_OWNER, PostError.ZONE_MISMATCH,
+                    PostError.INVALID_CONTENT, PostError.INVALID_IMAGE_COUNT},
+            image = {ImageError.INVALID_IMAGE_URL},
+            zone = {ZoneError.MISSING_LOCATION_HEADER, ZoneError.INVALID_COORDINATE, ZoneError.OUT_OF_SERVICE_AREA},
+            common = {CommonError.UNAUTHORIZED, CommonError.INVALID_REQUEST}
+    )
+    com.momentseoul.momentseoul.global.response.ApiResponse<Void> updatePost(
+            @Parameter(hidden = true) Long memberId,
+            @Parameter(hidden = true) Zone zone,
+            @Parameter(description = "게시글 ID", example = "1") Long postId,
+            PostUpdateRequest request
+    );
+
+    @Operation(
+            summary = "게시글 삭제",
+            description = "작성자 본인이 현재 위치 Zone에 속한 게시글을 삭제합니다. "
+                    + "요청자가 작성자가 아니거나 현재 위치 Zone과 게시글의 Zone이 다르면 삭제할 수 없으며 "
+                    + "게시글과 해당 게시글의 모든 댓글이 함께 삭제(soft delete)됩니다."
+    )
+    @Parameters({
+            @Parameter(in = ParameterIn.HEADER, name = "X-Latitude", required = true,
+                    description = "현재 위치 위도", example = "37.4979", schema = @Schema(type = "number")),
+            @Parameter(in = ParameterIn.HEADER, name = "X-Longitude", required = true,
+                    description = "현재 위치 경도", example = "127.0276", schema = @Schema(type = "number"))
+    })
+    @ApiResponse(responseCode = "200", description = "게시글 삭제 성공")
+    @ApiErrorCodes(
+            post = {PostError.NOT_FOUND, PostError.NOT_POST_OWNER, PostError.ZONE_MISMATCH},
+            zone = {ZoneError.MISSING_LOCATION_HEADER, ZoneError.INVALID_COORDINATE, ZoneError.OUT_OF_SERVICE_AREA},
+            common = {CommonError.UNAUTHORIZED}
+    )
+    com.momentseoul.momentseoul.global.response.ApiResponse<Void> deletePost(
+            @Parameter(hidden = true) Long memberId,
+            @Parameter(hidden = true) Zone zone,
+            @Parameter(description = "게시글 ID", example = "1") Long postId
     );
 }
