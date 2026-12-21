@@ -21,6 +21,14 @@
         WHERE comment_id = #{commentId}
     </update>
 
+    <update id="updateContent">
+        UPDATE comment
+        SET content = #{content},
+        updated_at = #{updatedAt}
+        WHERE comment_id = #{commentId}
+        AND status = 'ACTIVE'
+    </update>
+
     <update id="deleteAllByParentCommentId">
         UPDATE comment
         SET status = 'DELETED',
