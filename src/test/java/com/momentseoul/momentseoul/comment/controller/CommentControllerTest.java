@@ -30,7 +30,9 @@ import java.time.LocalDateTime;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.endsWith;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -64,6 +66,175 @@ class CommentControllerTest {
         memberId = insertMember("member1", gangnamZoneId);
         postId = insertPost(memberId, gangnamZoneId, "ACTIVE");
         accessToken = jwtTokenProvider.issueAccessToken(memberId);
+    }
+
+    // ===================== GET /api/v1/posts/{postId}/comments =====================
+
+    @Test
+    @DisplayName("현재 위치 Zone의 게시글 댓글 목록을 조회하면 200 OK와 원 댓글·대댓글 계층 구조를 작성순으로 반환한다.")
+    void getComments_rootsAndReplies_returnsHierarchy() throws Exception {
+        // given
+        LocalDateTime base = LocalDateTime.now().minusHours(1);
+        Long otherMemberId = insertMember("member2", gangnamZoneId);
+        Long firstRootId = insertComment(postId, null, memberId, "ACTIVE", base, base);
+        Long secondRootId = insertComment(postId, null, otherMemberId, "ACTIVE", base.plusMinutes(1), base.plusMinutes(1));
+        Long replyId = insertComment(postId, firstRootId, otherMemberId, "ACTIVE", base.plusMinutes(2), base.plusMinutes(2));
+
+        // when & then
+        mockMvc.perform(get("/api/v1/posts/{postId}/comments", postId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
+                        .header("X-Latitude", GANGNAM_LAT)
+                        .header("X-Longitude", GANGNAM_LNG))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.result").value("SUCCESS"))
+                .andExpect(jsonPath("$.data.comments.length()").value(2))
+                .andExpect(jsonPath("$.data.comments[0].commentId").value(firstRootId))
+                .andExpect(jsonPath("$.data.comments[0].authorNickname").value("member1"))
+                .andExpect(jsonPath("$.data.comments[0].mine").value(true))
+                .andExpect(jsonPath("$.data.comments[0].edited").value(false))
+                .andExpect(jsonPath("$.data.comments[0].replies.length()").value(1))
+                .andExpect(jsonPath("$.data.comments[0].replies[0].commentId").value(replyId))
+                .andExpect(jsonPath("$.data.comments[0].replies[0].parentCommentId").value(firstRootId))
+                .andExpect(jsonPath("$.data.comments[0].replies[0].authorNickname").value("member2"))
+                .andExpect(jsonPath("$.data.comments[0].replies[0].mine").value(false))
+                .andExpect(jsonPath("$.data.comments[1].commentId").value(secondRootId))
+                .andExpect(jsonPath("$.data.comments[1].replies.length()").value(0));
+    }
+
+    @Test
+    @DisplayName("작성 일시를 ISO-8601 KST(+09:00) 형식으로 반환한다.")
+    void getComments_createdAt_returnsKstOffset() throws Exception {
+        // given
+        insertComment(postId, null, "ACTIVE");
+
+        // when & then
+        mockMvc.perform(get("/api/v1/posts/{postId}/comments", postId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
+                        .header("X-Latitude", GANGNAM_LAT)
+                        .header("X-Longitude", GANGNAM_LNG))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.comments[0].createdAt").value(endsWith("+09:00")));
+    }
+
+    @Test
+    @DisplayName("수정된 댓글은 edited가 true로 반환된다.")
+    void getComments_editedComment_returnsEditedTrue() throws Exception {
+        // given
+        LocalDateTime createdAt = LocalDateTime.now().minusHours(1);
+        insertComment(postId, null, memberId, "ACTIVE", createdAt, createdAt.plusMinutes(10));
+
+        // when & then
+        mockMvc.perform(get("/api/v1/posts/{postId}/comments", postId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
+                        .header("X-Latitude", GANGNAM_LAT)
+                        .header("X-Longitude", GANGNAM_LNG))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.comments[0].edited").value(true));
+    }
+
+    @Test
+    @DisplayName("탈퇴한 회원의 댓글은 작성자 닉네임이 \"탈퇴한 회원\"으로 표시된다.")
+    void getComments_withdrawnAuthor_displaysWithdrawnMember() throws Exception {
+        // given
+        Long withdrawnMemberId = insertMember("withdrawn_99", gangnamZoneId);
+        jdbcTemplate.update("UPDATE member SET status = 'INACTIVE' WHERE member_id = ?", withdrawnMemberId);
+        insertComment(postId, null, withdrawnMemberId, "ACTIVE");
+
+        // when & then
+        mockMvc.perform(get("/api/v1/posts/{postId}/comments", postId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
+                        .header("X-Latitude", GANGNAM_LAT)
+                        .header("X-Longitude", GANGNAM_LNG))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.comments[0].authorNickname").value("탈퇴한 회원"))
+                .andExpect(jsonPath("$.data.comments[0].authorProfileImageUrl").value("/images/default-profile.png"));
+    }
+
+    @Test
+    @DisplayName("삭제된 댓글은 목록에서 제외된다.")
+    void getComments_deletedComment_excludesDeleted() throws Exception {
+        // given
+        Long activeId = insertComment(postId, null, "ACTIVE");
+        insertComment(postId, null, "DELETED");
+        insertComment(postId, activeId, "DELETED");
+
+        // when & then
+        mockMvc.perform(get("/api/v1/posts/{postId}/comments", postId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
+                        .header("X-Latitude", GANGNAM_LAT)
+                        .header("X-Longitude", GANGNAM_LNG))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.comments.length()").value(1))
+                .andExpect(jsonPath("$.data.comments[0].commentId").value(activeId))
+                .andExpect(jsonPath("$.data.comments[0].replies.length()").value(0));
+    }
+
+    @Test
+    @DisplayName("댓글이 없는 게시글이면 200 OK와 빈 댓글 목록을 반환한다.")
+    void getComments_noComment_returnsEmptyList() throws Exception {
+        // when & then
+        mockMvc.perform(get("/api/v1/posts/{postId}/comments", postId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
+                        .header("X-Latitude", GANGNAM_LAT)
+                        .header("X-Longitude", GANGNAM_LNG))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.result").value("SUCCESS"))
+                .andExpect(jsonPath("$.data.comments.length()").value(0));
+    }
+
+    @Test
+    @DisplayName("현재 위치 Zone과 게시글의 Zone이 다르면 403 상태와 ZONE_MISMATCH 에러를 반환한다.")
+    void getComments_otherZone_returns403() throws Exception {
+        // given
+        insertComment(postId, null, "ACTIVE");
+
+        // when & then
+        mockMvc.perform(get("/api/v1/posts/{postId}/comments", postId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
+                        .header("X-Latitude", MAPO_LAT)
+                        .header("X-Longitude", MAPO_LNG))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.result").value("ERROR"))
+                .andExpect(jsonPath("$.error.code").value(PostError.ZONE_MISMATCH.getCode()));
+    }
+
+    @Test
+    @DisplayName("삭제된 게시글의 댓글 목록을 조회하면 404 상태와 게시글 NOT_FOUND 에러를 반환한다.")
+    void getComments_deletedPost_returns404() throws Exception {
+        // given
+        Long deletedPostId = insertPost(memberId, gangnamZoneId, "DELETED");
+
+        // when & then
+        mockMvc.perform(get("/api/v1/posts/{postId}/comments", deletedPostId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
+                        .header("X-Latitude", GANGNAM_LAT)
+                        .header("X-Longitude", GANGNAM_LNG))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.result").value("ERROR"))
+                .andExpect(jsonPath("$.error.code").value(PostError.NOT_FOUND.getCode()));
+    }
+
+    @Test
+    @DisplayName("위치 헤더 없이 댓글 목록을 조회하면 400 상태와 Z_001 에러를 반환한다.")
+    void getComments_missingLocationHeader_returns400() throws Exception {
+        // when & then
+        mockMvc.perform(get("/api/v1/posts/{postId}/comments", postId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.result").value("ERROR"))
+                .andExpect(jsonPath("$.error.code").value(ZoneError.MISSING_LOCATION_HEADER.getCode()));
+    }
+
+    @Test
+    @DisplayName("인증 토큰 없이 댓글 목록을 조회하면 401 상태와 UNAUTHORIZED 에러를 반환한다.")
+    void getComments_unauthenticated_returns401() throws Exception {
+        // when & then
+        mockMvc.perform(get("/api/v1/posts/{postId}/comments", postId)
+                        .header("X-Latitude", GANGNAM_LAT)
+                        .header("X-Longitude", GANGNAM_LNG))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.result").value("ERROR"))
+                .andExpect(jsonPath("$.error.code").value(CommonError.UNAUTHORIZED.getCode()));
     }
 
     // ===================== POST /api/v1/posts/{postId}/comments =====================
@@ -644,12 +815,23 @@ class CommentControllerTest {
 
     private Long insertComment(Long targetPostId, Long parentCommentId, Long writerId, String status) {
         LocalDateTime now = LocalDateTime.now();
+        return insertComment(targetPostId, parentCommentId, writerId, status, now, now);
+    }
+
+    private Long insertComment(
+            Long targetPostId,
+            Long parentCommentId,
+            Long writerId,
+            String status,
+            LocalDateTime createdAt,
+            LocalDateTime updatedAt
+    ) {
         return insertAndReturnKey(
                 """
                 INSERT INTO comment (post_id, member_id, parent_comment_id, content, status, created_at, updated_at)
                 VALUES (?, ?, ?, ?, ?, ?, ?)
                 """,
-                targetPostId, writerId, parentCommentId, "댓글 본문", status, now, now
+                targetPostId, writerId, parentCommentId, "댓글 본문", status, createdAt, updatedAt
         );
     }
 
