@@ -1,0 +1,47 @@
+package com.momentseoul.momentseoul.global.swagger.ai;
+
+import com.momentseoul.momentseoul.ai.controller.dto.request.AiQuestionRequest;
+import com.momentseoul.momentseoul.ai.controller.dto.response.AiQuestionResponse;
+import com.momentseoul.momentseoul.ai.exception.AiError;
+import com.momentseoul.momentseoul.global.error.CommonError;
+import com.momentseoul.momentseoul.global.swagger.ApiErrorCodes;
+import com.momentseoul.momentseoul.zone.domain.Zone;
+import com.momentseoul.momentseoul.zone.exception.ZoneError;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.Parameters;
+import io.swagger.v3.oas.annotations.enums.ParameterIn;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.tags.Tag;
+
+@Tag(name = "AI", description = "🤖 AI API - 동네 브리핑, 추천 Q&A API")
+public interface AiControllerDoc {
+
+    @Operation(
+            summary = "동네 추천 질문",
+            description = "현재 위치 Zone의 최근 14일 게시글만 근거로 질문에 답변합니다. "
+                    + "질문에 역 이름(예: 선릉역)이 있으면 역 반경 500m 안에서 작성된 게시글만 사용합니다. "
+                    + "질문한 역이 현재 Zone에 없거나, 역을 찾을 수 없거나, 관련 게시글이 없으면 "
+                    + "에러가 아닌 200 OK와 안내 문구, 빈 posts로 응답합니다. "
+                    + "회원별로 하루 20회(KST 자정 기준)까지 질문할 수 있으며, "
+                    + "LLM을 호출하지 않은 답변과 호출에 실패한 질문은 횟수에 포함하지 않습니다."
+    )
+    @Parameters({
+            @Parameter(in = ParameterIn.HEADER, name = "X-Latitude", required = true,
+                    description = "현재 위치 위도", example = "37.4979", schema = @Schema(type = "number")),
+            @Parameter(in = ParameterIn.HEADER, name = "X-Longitude", required = true,
+                    description = "현재 위치 경도", example = "127.0276", schema = @Schema(type = "number"))
+    })
+    @ApiResponse(responseCode = "200", description = "답변 또는 안내 문구 반환 성공")
+    @ApiErrorCodes(
+            ai = {AiError.INVALID_QUESTION, AiError.DAILY_LIMIT_EXCEEDED, AiError.ANSWER_UNAVAILABLE},
+            zone = {ZoneError.MISSING_LOCATION_HEADER, ZoneError.INVALID_COORDINATE, ZoneError.OUT_OF_SERVICE_AREA},
+            common = {CommonError.INVALID_REQUEST, CommonError.UNAUTHORIZED}
+    )
+    com.momentseoul.momentseoul.global.response.ApiResponse<AiQuestionResponse> askQuestion(
+            @Parameter(hidden = true) Long memberId,
+            @Parameter(hidden = true) Zone zone,
+            AiQuestionRequest request
+    );
+}

@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.momentseoul.momentseoul.ai.mapper.AiPostMapper">
+
+    <!-- 작성 위치는 거리 계산에만 사용하고 조회하지 않는다. POINT()는 SRID 0이므로 (경도, 위도) 순서로 전달한다. -->
+    <select id="findRecentPosts" resultType="com.momentseoul.momentseoul.post.domain.Post">
+        SELECT post_id, member_id, resident_type, zone_id, content, status, created_at, updated_at
+        FROM post
+        WHERE status = 'ACTIVE'
+        AND zone_id = #{zoneId}
+        AND created_at &gt;= #{since}
+        <foreach collection="centers" item="center" open="AND (" separator=" OR " close=")">
+            ST_Distance_Sphere(
+            POINT(longitude, latitude),
+            POINT(#{center.longitude}, #{center.latitude})
+            ) &lt;= #{radiusMeters}
+        </foreach>
+        ORDER BY created_at DESC, post_id DESC
+        LIMIT #{limit}
+    </select>
+
+</mapper>
