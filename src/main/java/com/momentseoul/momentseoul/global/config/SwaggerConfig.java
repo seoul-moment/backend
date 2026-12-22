@@ -100,7 +100,7 @@ public class SwaggerConfig {
                         .description("❤️ 좋아요 API - 게시글 좋아요, 좋아요 취소 API"),
                 new Tag()
                         .name("AI")
-                        .description("🤖 AI API - 동네 브리핑, 추천 Q&A API"),
+                        .description("🤖 AI API - 동네 브리핑, 추천 Q&A, 인기 장소 API"),
                 new Tag()
                         .name("Images")
                         .description("🖼️ 이미지 API - 이미지 업로드 API")

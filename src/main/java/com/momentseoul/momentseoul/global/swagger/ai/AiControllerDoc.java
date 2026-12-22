@@ -2,6 +2,7 @@ package com.momentseoul.momentseoul.global.swagger.ai;
 
 import com.momentseoul.momentseoul.ai.controller.dto.request.AiQuestionRequest;
 import com.momentseoul.momentseoul.ai.controller.dto.response.AiQuestionResponse;
+import com.momentseoul.momentseoul.ai.controller.dto.response.PopularPlacesResponse;
 import com.momentseoul.momentseoul.ai.exception.AiError;
 import com.momentseoul.momentseoul.global.error.CommonError;
 import com.momentseoul.momentseoul.global.swagger.ApiErrorCodes;
@@ -15,7 +16,7 @@ import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.tags.Tag;
 
-@Tag(name = "AI", description = "🤖 AI API - 동네 브리핑, 추천 Q&A API")
+@Tag(name = "AI", description = "🤖 AI API - 동네 브리핑, 추천 Q&A, 인기 장소 API")
 public interface AiControllerDoc {
 
     @Operation(
@@ -43,5 +44,28 @@ public interface AiControllerDoc {
             @Parameter(hidden = true) Long memberId,
             @Parameter(hidden = true) Zone zone,
             AiQuestionRequest request
+    );
+
+    @Operation(
+            summary = "동네 인기 장소 조회",
+            description = "현재 위치 Zone의 최근 14일 게시글에서 서로 다른 회원 2명 이상이 언급한 장소를 "
+                    + "언급 게시글이 많은 순으로 최대 5개 반환합니다. "
+                    + "결과는 Zone별로 30분 동안 같은 내용을 반환하며, 회원의 질문 횟수를 차감하지 않습니다. "
+                    + "해당하는 장소가 없으면 에러가 아닌 200 OK와 빈 배열로 응답합니다."
+    )
+    @Parameters({
+            @Parameter(in = ParameterIn.HEADER, name = "X-Latitude", required = true,
+                    description = "현재 위치 위도", example = "37.4979", schema = @Schema(type = "number")),
+            @Parameter(in = ParameterIn.HEADER, name = "X-Longitude", required = true,
+                    description = "현재 위치 경도", example = "127.0276", schema = @Schema(type = "number"))
+    })
+    @ApiResponse(responseCode = "200", description = "인기 장소 목록 반환 성공")
+    @ApiErrorCodes(
+            ai = {AiError.ANSWER_UNAVAILABLE},
+            zone = {ZoneError.MISSING_LOCATION_HEADER, ZoneError.INVALID_COORDINATE, ZoneError.OUT_OF_SERVICE_AREA},
+            common = {CommonError.UNAUTHORIZED}
+    )
+    com.momentseoul.momentseoul.global.response.ApiResponse<PopularPlacesResponse> getPopularPlaces(
+            @Parameter(hidden = true) Zone zone
     );
 }

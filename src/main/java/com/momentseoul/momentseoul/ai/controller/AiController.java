@@ -2,13 +2,16 @@ package com.momentseoul.momentseoul.ai.controller;
 
 import com.momentseoul.momentseoul.ai.controller.dto.request.AiQuestionRequest;
 import com.momentseoul.momentseoul.ai.controller.dto.response.AiQuestionResponse;
+import com.momentseoul.momentseoul.ai.controller.dto.response.PopularPlacesResponse;
 import com.momentseoul.momentseoul.ai.service.AiQuestionService;
+import com.momentseoul.momentseoul.ai.service.PopularPlaceService;
 import com.momentseoul.momentseoul.auth.util.LoginMemberId;
 import com.momentseoul.momentseoul.global.response.ApiResponse;
 import com.momentseoul.momentseoul.global.swagger.ai.AiControllerDoc;
 import com.momentseoul.momentseoul.zone.domain.Zone;
 import com.momentseoul.momentseoul.zone.resolver.CurrentZone;
 import lombok.RequiredArgsConstructor;
+import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -20,6 +23,7 @@ import org.springframework.web.bind.annotation.RestController;
 public class AiController implements AiControllerDoc {
 
     private final AiQuestionService aiQuestionService;
+    private final PopularPlaceService popularPlaceService;
 
     @Override
     @PostMapping("/questions")
@@ -29,5 +33,11 @@ public class AiController implements AiControllerDoc {
             @RequestBody AiQuestionRequest request
     ) {
         return ApiResponse.success(aiQuestionService.ask(memberId, zone, request.question()));
+    }
+
+    @Override
+    @GetMapping("/popular-places")
+    public ApiResponse<PopularPlacesResponse> getPopularPlaces(@CurrentZone Zone zone) {
+        return ApiResponse.success(popularPlaceService.getPopularPlaces(zone));
     }
 }
