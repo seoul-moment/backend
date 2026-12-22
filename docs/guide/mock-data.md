@@ -35,7 +35,7 @@
 - 좌표는 장소 부근의 근삿값입니다.
 
 > [!IMPORTANT]
-> 장소는 실제로 있지만 **후기·댓글과 생활 정보(버스 우회, 혼잡, 나눔 등)는 모두 시연용으로 지어낸 내용**입니다. 시연·개발 환경에서만 사용하고, 일반 사용자가 이용하는 운영 DB에는 적재하지 마세요.
+> 장소는 실제로 있지만 **후기·댓글과 생활 정보(버스 우회, 혼잡, 나눔 등)는 모두 시연용으로 지어낸 내용**입니다. 일반 사용자가 실제 후기로 오해하지 않도록 운영 DB에는 **시연 기간에만 적재하고, 시연이 끝나면 바로 [삭제](#4-삭제)** 하세요.
 
 장소나 문장을 추가할 때는 아래 기준을 지킵니다.
 
@@ -129,8 +129,18 @@ Service를 통한 로그인·피드·댓글·좋아요 조회는 `MockDataScript
 
 ## 4. 삭제
 
+운영 DB에 적재했다면 시연이 끝난 뒤 반드시 실행합니다. Mock 회원과 그 게시글·댓글·좋아요, Mock 게시글·댓글에 일반 회원이 남긴 댓글·좋아요가 함께 삭제됩니다.
+
+로컬 Docker Compose:
+
 ```bash
 docker compose exec -T mysql sh -c 'mysql -u"$MYSQL_USER" -p"$MYSQL_PASSWORD" "$MYSQL_DATABASE"' < scripts/mock-data/00-cleanup.sql
+```
+
+그 외 DB:
+
+```bash
+mysql -h {호스트} -u {사용자} -p {DB 이름} < scripts/mock-data/00-cleanup.sql
 ```
 
 시연 중 탈퇴한 Mock 회원은 이메일이 `withdrawn_{member_id}`로 바뀌므로 삭제 대상에서 제외됩니다.
