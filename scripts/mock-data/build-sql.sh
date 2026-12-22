@@ -26,5 +26,6 @@ else
     echo "SET @mock_now = NULL;"
 fi
 echo "START TRANSACTION;"
-cat 00-cleanup.sql 01-member.sql 02-post.sql 03-comment.sql 04-post-like.sql 05-verify.sql
+cat 00-cleanup.sql 01-member.sql 02-post-place.sql 02-post-template.sql 02-post.sql \
+    03-comment.sql 04-post-like.sql 05-verify.sql
 echo "COMMIT;"
