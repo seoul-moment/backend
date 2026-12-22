@@ -14,6 +14,7 @@ import com.momentseoul.momentseoul.member.controller.dto.response.MemberProfileR
 import com.momentseoul.momentseoul.member.controller.dto.response.MemberSignUpResponse;
 import com.momentseoul.momentseoul.member.controller.dto.response.ProfileImageUpdateResponse;
 import com.momentseoul.momentseoul.member.service.MemberService;
+import com.momentseoul.momentseoul.zone.domain.Zone;
 import com.momentseoul.momentseoul.zone.resolver.CurrentLocation;
 import com.momentseoul.momentseoul.zone.resolver.CurrentZone;
 import lombok.RequiredArgsConstructor;
@@ -112,6 +113,23 @@ public class MemberController implements MemberControllerDoc {
     ) {
         String updatedProfileImageUrl = memberService.changeProfileImage(memberId, request.profileImageUrl());
         return ApiResponse.success(ProfileImageUpdateResponse.of(updatedProfileImageUrl));
+    }
+
+    @Override
+    @PatchMapping("/me/zone")
+    public ApiResponse<Void> changeZone(
+            @LoginMemberId Long memberId,
+            @CurrentZone Zone zone
+    ) {
+        memberService.changeZone(memberId, zone);
+        return ApiResponse.success();
+    }
+
+    @Override
+    @DeleteMapping("/me/zone")
+    public ApiResponse<Void> clearZone(@LoginMemberId Long memberId) {
+        memberService.clearZone(memberId);
+        return ApiResponse.success();
     }
 
     @Override
