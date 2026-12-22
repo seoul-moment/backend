@@ -70,6 +70,14 @@
         WHERE member_id = #{memberId}
     </update>
 
+    <update id="updateZone">
+        UPDATE member
+        SET zone_id = #{zoneId},
+            updated_at = #{updatedAt}
+        WHERE member_id = #{memberId}
+          AND status = 'ACTIVE'
+    </update>
+
     <update id="updateWithdrawal">
         UPDATE member
         SET email = #{email},

@@ -407,6 +407,72 @@ class MemberMapperTest {
     }
 
     @Test
+    @DisplayName("활성 회원의 등록 동네를 변경하면 1을 반환하고 DB의 zone_id와 수정 일시가 갱신된다.")
+    void updateZone_activeMember_updatesZoneIdAndUpdatedAt() {
+        // given
+        Long gangnamZoneId = insertZone("강남구");
+        Long mapoZoneId = insertZone("마포구");
+        Long memberId = insertMemberWithZone("member1", gangnamZoneId);
+        LocalDateTime previousUpdatedAt = LocalDateTime.of(2025, 1, 1, 0, 0);
+        jdbcTemplate.update(
+                "UPDATE member SET updated_at = ? WHERE member_id = ?",
+                previousUpdatedAt, memberId
+        );
+        Member member = memberMapper.findById(memberId).orElseThrow();
+        member.changeZone(mapoZoneId);
+
+        // when
+        int updated = memberMapper.updateZone(member);
+
+        // then
+        assertThat(updated).isEqualTo(1);
+        Member reloaded = memberMapper.findById(memberId).orElseThrow();
+        assertThat(reloaded.getZoneId()).isEqualTo(mapoZoneId);
+        assertThat(reloaded.getUpdatedAt()).isAfter(previousUpdatedAt);
+    }
+
+    @Test
+    @DisplayName("활성 회원을 서울 비거주로 변경하면 1을 반환하고 DB의 zone_id가 NULL로 갱신된다.")
+    void updateZone_clearedZone_updatesZoneIdToNull() {
+        // given
+        Long gangnamZoneId = insertZone("강남구");
+        Long memberId = insertMemberWithZone("member1", gangnamZoneId);
+        Member member = memberMapper.findById(memberId).orElseThrow();
+        member.clearZone();
+
+        // when
+        int updated = memberMapper.updateZone(member);
+
+        // then
+        assertThat(updated).isEqualTo(1);
+        Member reloaded = memberMapper.findById(memberId).orElseThrow();
+        assertThat(reloaded.getZoneId()).isNull();
+    }
+
+    @Test
+    @DisplayName("비활성(INACTIVE) 회원의 등록 동네를 변경하려 하면 0을 반환하고 DB의 zone_id가 유지된다.")
+    void updateZone_inactiveMember_returnsZeroAndKeepsZoneId() {
+        // given
+        Long gangnamZoneId = insertZone("강남구");
+        Long mapoZoneId = insertZone("마포구");
+        Long memberId = insertMemberWithZone("member1", gangnamZoneId);
+        Member member = memberMapper.findById(memberId).orElseThrow();
+        jdbcTemplate.update(
+                "UPDATE member SET status = 'INACTIVE', deleted_at = NOW() WHERE member_id = ?",
+                memberId
+        );
+        member.changeZone(mapoZoneId);
+
+        // when
+        int updated = memberMapper.updateZone(member);
+
+        // then
+        assertThat(updated).isZero();
+        Member reloaded = memberMapper.findById(memberId).orElseThrow();
+        assertThat(reloaded.getZoneId()).isEqualTo(gangnamZoneId);
+    }
+
+    @Test
     @DisplayName("활성 회원의 탈퇴 정보를 업데이트하면 1을 반환하고 익명화 정보·상태·탈퇴 일시가 DB에 반영된다.")
     void updateWithdrawal_activeMember_updatesAnonymizedFieldsAndStatus() {
         // given

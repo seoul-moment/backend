@@ -29,6 +29,7 @@ import java.sql.PreparedStatement;
 import java.sql.Statement;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.OffsetDateTime;
 import java.util.Map;
 import java.util.UUID;
 import javax.sql.DataSource;
@@ -1705,6 +1706,392 @@ class MemberControllerTest {
                 .andExpect(jsonPath("$.paths['/api/v1/members/me'].delete.responses['400'].content['application/json'].examples['G_002'].value.error.code").value(CommonError.INVALID_REQUEST.getCode()))
                 .andExpect(jsonPath("$.paths['/api/v1/members/me'].delete.responses['401'].content['application/json'].examples['G_004'].value.error.code").value(CommonError.UNAUTHORIZED.getCode()))
                 .andExpect(jsonPath("$.paths['/api/v1/members/me'].delete.responses['404'].content['application/json'].examples['M_008'].value.error.code").value(MemberError.NOT_FOUND.getCode()));
+    }
+
+    @Test
+    @DisplayName("다른 동네가 등록된 회원이 현재 위치 헤더로 등록 동네 변경을 요청하면 200 OK를 반환하고 DB에 현재 위치 Zone이 저장된다.")
+    void changeZone_differentRegisteredZone_returns200AndUpdatesZoneInDb() throws Exception {
+        // given
+        loadZoneData();
+        Long mapoZoneId = findZoneId("마포구");
+        Long gangnamZoneId = findZoneId("강남구");
+        Long memberId = insertMemberWithZone("resident@example.com", "마포주민", mapoZoneId, "ACTIVE");
+        String accessToken = jwtTokenProvider.issueAccessToken(memberId);
+
+        // when
+        mockMvc.perform(patch("/api/v1/members/me/zone")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
+                        .header("X-Latitude", GANGNAM_LAT)
+                        .header("X-Longitude", GANGNAM_LNG))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.result").value("SUCCESS"))
+                .andExpect(jsonPath("$.error").doesNotExist());
+
+        // then
+        assertThat(findMemberZoneId(memberId)).isEqualTo(gangnamZoneId);
+    }
+
+    @Test
+    @DisplayName("서울 비거주 회원이 현재 위치 헤더로 등록 동네 변경을 요청하면 200 OK를 반환하고 DB에 현재 위치 Zone이 저장된다.")
+    void changeZone_nonSeoulResident_returns200AndSavesZoneInDb() throws Exception {
+        // given
+        loadZoneData();
+        Long gangnamZoneId = findZoneId("강남구");
+        Long memberId = insertMember("visitor@example.com", "서울방문객");
+        String accessToken = jwtTokenProvider.issueAccessToken(memberId);
+
+        // when
+        mockMvc.perform(patch("/api/v1/members/me/zone")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
+                        .header("X-Latitude", GANGNAM_LAT)
+                        .header("X-Longitude", GANGNAM_LNG))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.result").value("SUCCESS"));
+
+        // then
+        assertThat(findMemberZoneId(memberId)).isEqualTo(gangnamZoneId);
+    }
+
+    @Test
+    @DisplayName("이미 등록된 동네와 같은 Zone에서 등록 동네 변경을 요청하면 400 상태와 M_012 에러를 반환하고 DB는 변경되지 않는다.")
+    void changeZone_sameAsRegisteredZone_returns400SameAsCurrentZone() throws Exception {
+        // given
+        loadZoneData();
+        Long gangnamZoneId = findZoneId("강남구");
+        Long memberId = insertMemberWithZone("resident@example.com", "강남주민", gangnamZoneId, "ACTIVE");
+        LocalDateTime initialUpdatedAt = LocalDateTime.of(2026, 1, 1, 0, 0);
+        jdbcTemplate.update("UPDATE member SET updated_at = ? WHERE member_id = ?", initialUpdatedAt, memberId);
+        String accessToken = jwtTokenProvider.issueAccessToken(memberId);
+
+        // when
+        mockMvc.perform(patch("/api/v1/members/me/zone")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
+                        .header("X-Latitude", GANGNAM_LAT)
+                        .header("X-Longitude", GANGNAM_LNG))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.result").value("ERROR"))
+                .andExpect(jsonPath("$.error.code").value(MemberError.SAME_AS_CURRENT_ZONE.getCode()))
+                .andExpect(jsonPath("$.error.message").value(MemberError.SAME_AS_CURRENT_ZONE.getMessage()));
+
+        // then
+        Map<String, Object> saved = jdbcTemplate.queryForMap(
+                "SELECT zone_id, updated_at FROM member WHERE member_id = ?",
+                memberId
+        );
+        assertThat(((Number) saved.get("zone_id")).longValue()).isEqualTo(gangnamZoneId);
+        assertThat((LocalDateTime) saved.get("updated_at")).isEqualTo(initialUpdatedAt);
+    }
+
+    @Test
+    @DisplayName("서울 서비스 지역 밖에서 등록 동네 변경을 요청하면 403 상태와 Z_003 에러를 반환하고 DB는 변경되지 않는다.")
+    void changeZone_outOfServiceArea_returns403OutOfServiceArea() throws Exception {
+        // given
+        loadZoneData();
+        Long mapoZoneId = findZoneId("마포구");
+        Long memberId = insertMemberWithZone("resident@example.com", "마포주민", mapoZoneId, "ACTIVE");
+        String accessToken = jwtTokenProvider.issueAccessToken(memberId);
+
+        // when
+        mockMvc.perform(patch("/api/v1/members/me/zone")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
+                        .header("X-Latitude", OUTSIDE_SEOUL_LAT)
+                        .header("X-Longitude", OUTSIDE_SEOUL_LNG))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.result").value("ERROR"))
+                .andExpect(jsonPath("$.error.code").value(ZoneError.OUT_OF_SERVICE_AREA.getCode()));
+
+        // then
+        assertThat(findMemberZoneId(memberId)).isEqualTo(mapoZoneId);
+    }
+
+    @Test
+    @DisplayName("위치 헤더 없이 등록 동네 변경을 요청하면 400 상태와 Z_001 에러를 반환한다.")
+    void changeZone_withoutLocationHeaders_returns400MissingLocationHeader() throws Exception {
+        // given
+        Long memberId = insertMember("visitor@example.com", "서울방문객");
+        String accessToken = jwtTokenProvider.issueAccessToken(memberId);
+
+        // when & then
+        mockMvc.perform(patch("/api/v1/members/me/zone")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.result").value("ERROR"))
+                .andExpect(jsonPath("$.error.code").value(ZoneError.MISSING_LOCATION_HEADER.getCode()));
+    }
+
+    @Test
+    @DisplayName("숫자가 아닌 좌표로 등록 동네 변경을 요청하면 400 상태와 Z_002 에러를 반환한다.")
+    void changeZone_nonNumericCoordinate_returns400InvalidCoordinate() throws Exception {
+        // given
+        Long memberId = insertMember("visitor@example.com", "서울방문객");
+        String accessToken = jwtTokenProvider.issueAccessToken(memberId);
+
+        // when & then
+        mockMvc.perform(patch("/api/v1/members/me/zone")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
+                        .header("X-Latitude", "not-a-number")
+                        .header("X-Longitude", GANGNAM_LNG))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.result").value("ERROR"))
+                .andExpect(jsonPath("$.error.code").value(ZoneError.INVALID_COORDINATE.getCode()));
+    }
+
+    @Test
+    @DisplayName("인증 토큰 없이 등록 동네 변경을 요청하면 401 상태와 UNAUTHORIZED 에러를 반환한다.")
+    void changeZone_withoutToken_returns401Unauthorized() throws Exception {
+        // given & when & then
+        mockMvc.perform(patch("/api/v1/members/me/zone")
+                        .header("X-Latitude", GANGNAM_LAT)
+                        .header("X-Longitude", GANGNAM_LNG))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.result").value("ERROR"))
+                .andExpect(jsonPath("$.error.code").value(CommonError.UNAUTHORIZED.getCode()));
+    }
+
+    @Test
+    @DisplayName("존재하지 않는 회원의 토큰으로 등록 동네 변경을 요청하면 404 상태와 NOT_FOUND 에러를 반환한다.")
+    void changeZone_nonExistingMember_returns404NotFound() throws Exception {
+        // given
+        loadZoneData();
+        String accessToken = jwtTokenProvider.issueAccessToken(999L);
+
+        // when & then
+        mockMvc.perform(patch("/api/v1/members/me/zone")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
+                        .header("X-Latitude", GANGNAM_LAT)
+                        .header("X-Longitude", GANGNAM_LNG))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.result").value("ERROR"))
+                .andExpect(jsonPath("$.error.code").value(MemberError.NOT_FOUND.getCode()));
+    }
+
+    @Test
+    @DisplayName("탈퇴한 회원의 토큰으로 등록 동네 변경을 요청하면 400 상태와 INACTIVE_MEMBER 에러를 반환하고 DB는 변경되지 않는다.")
+    void changeZone_inactiveMember_returns400InactiveMember() throws Exception {
+        // given
+        loadZoneData();
+        Long memberId = insertMemberWithZone("withdrawn@example.com", "탈퇴유저", null, "INACTIVE");
+        String accessToken = jwtTokenProvider.issueAccessToken(memberId);
+
+        // when
+        mockMvc.perform(patch("/api/v1/members/me/zone")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
+                        .header("X-Latitude", GANGNAM_LAT)
+                        .header("X-Longitude", GANGNAM_LNG))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.result").value("ERROR"))
+                .andExpect(jsonPath("$.error.code").value(MemberError.INACTIVE_MEMBER.getCode()));
+
+        // then
+        assertThat(findMemberZoneId(memberId)).isNull();
+    }
+
+    @Test
+    @DisplayName("OpenAPI 명세(/v3/api-docs)에 등록 동네 변경 API가 Members 태그와 위치 헤더, 에러 예시로 문서화된다.")
+    void apiDocs_includesChangeZoneEndpoint() throws Exception {
+        // given & when & then
+        mockMvc.perform(get("/v3/api-docs"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.paths['/api/v1/members/me/zone'].patch.tags[0]").value("Members"))
+                .andExpect(jsonPath("$.paths['/api/v1/members/me/zone'].patch.summary").value("등록 동네 변경"))
+                .andExpect(jsonPath("$.paths['/api/v1/members/me/zone'].patch.security").doesNotExist())
+                .andExpect(jsonPath("$.paths['/api/v1/members/me/zone'].patch.parameters[?(@.name == 'X-Latitude')].in").value("header"))
+                .andExpect(jsonPath("$.paths['/api/v1/members/me/zone'].patch.parameters[?(@.name == 'X-Longitude')].in").value("header"))
+                .andExpect(jsonPath("$.paths['/api/v1/members/me/zone'].patch.responses['200'].content['application/json']").exists())
+                .andExpect(jsonPath("$.paths['/api/v1/members/me/zone'].patch.responses['400'].content['application/json'].examples['M_012'].value.error.code").value(MemberError.SAME_AS_CURRENT_ZONE.getCode()))
+                .andExpect(jsonPath("$.paths['/api/v1/members/me/zone'].patch.responses['400'].content['application/json'].examples['M_009'].value.error.code").value(MemberError.INACTIVE_MEMBER.getCode()))
+                .andExpect(jsonPath("$.paths['/api/v1/members/me/zone'].patch.responses['400'].content['application/json'].examples['Z_001'].value.error.code").value(ZoneError.MISSING_LOCATION_HEADER.getCode()))
+                .andExpect(jsonPath("$.paths['/api/v1/members/me/zone'].patch.responses['400'].content['application/json'].examples['Z_002'].value.error.code").value(ZoneError.INVALID_COORDINATE.getCode()))
+                .andExpect(jsonPath("$.paths['/api/v1/members/me/zone'].patch.responses['401'].content['application/json'].examples['G_004'].value.error.code").value(CommonError.UNAUTHORIZED.getCode()))
+                .andExpect(jsonPath("$.paths['/api/v1/members/me/zone'].patch.responses['403'].content['application/json'].examples['Z_003'].value.error.code").value(ZoneError.OUT_OF_SERVICE_AREA.getCode()))
+                .andExpect(jsonPath("$.paths['/api/v1/members/me/zone'].patch.responses['429'].content['application/json'].examples['M_014'].value.error.code").value(MemberError.ZONE_CHANGE_COOLDOWN.getCode()))
+                .andExpect(jsonPath("$.paths['/api/v1/members/me/zone'].patch.responses['404'].content['application/json'].examples['M_008'].value.error.code").value(MemberError.NOT_FOUND.getCode()));
+    }
+
+    @Test
+    @DisplayName("등록 동네 변경 후 30일 이내에 다시 변경을 요청하면 429 상태와 M_014 에러, 변경 가능 일시를 반환하고 DB는 변경되지 않는다.")
+    void changeZone_withinCooldown_returns429ZoneChangeCooldown() throws Exception {
+        // given
+        loadZoneData();
+        Long mapoZoneId = findZoneId("마포구");
+        Long memberId = insertMemberWithZone("resident@example.com", "마포주민", mapoZoneId, "ACTIVE");
+        String accessToken = jwtTokenProvider.issueAccessToken(memberId);
+        mockMvc.perform(delete("/api/v1/members/me/zone")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken))
+                .andExpect(status().isOk());
+
+        // when
+        MvcResult result = mockMvc.perform(patch("/api/v1/members/me/zone")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
+                        .header("X-Latitude", GANGNAM_LAT)
+                        .header("X-Longitude", GANGNAM_LNG))
+                .andExpect(status().isTooManyRequests())
+                .andExpect(jsonPath("$.result").value("ERROR"))
+                .andExpect(jsonPath("$.error.code").value(MemberError.ZONE_CHANGE_COOLDOWN.getCode()))
+                .andReturn();
+
+        // then
+        String availableAt = readJson(result).path("error").path("data").path("availableAt").asString();
+        assertThat(availableAt).endsWith("+09:00");
+        String savedAvailableAt = redisTemplate.opsForValue().get("member:zone-change-cooldown:" + memberId);
+        assertThat(OffsetDateTime.parse(availableAt)).isEqualTo(OffsetDateTime.parse(savedAvailableAt));
+        assertThat(findMemberZoneId(memberId)).isNull();
+    }
+
+    @Test
+    @DisplayName("등록 동네가 있는 회원이 위치 헤더 없이 서울 비거주 변경을 요청하면 200 OK를 반환하고 DB의 zone_id가 NULL로 저장된다.")
+    void clearZone_memberWithZone_returns200AndSetsZoneNullInDb() throws Exception {
+        // given
+        loadZoneData();
+        Long gangnamZoneId = findZoneId("강남구");
+        Long memberId = insertMemberWithZone("resident@example.com", "강남주민", gangnamZoneId, "ACTIVE");
+        String accessToken = jwtTokenProvider.issueAccessToken(memberId);
+
+        // when
+        mockMvc.perform(delete("/api/v1/members/me/zone")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.result").value("SUCCESS"))
+                .andExpect(jsonPath("$.error").doesNotExist());
+
+        // then
+        assertThat(findMemberZoneId(memberId)).isNull();
+    }
+
+    @Test
+    @DisplayName("서울 밖 위치 헤더와 함께 서울 비거주 변경을 요청해도 200 OK를 반환하고 DB의 zone_id가 NULL로 저장된다.")
+    void clearZone_outsideSeoulHeaders_returns200AndSetsZoneNullInDb() throws Exception {
+        // given
+        loadZoneData();
+        Long gangnamZoneId = findZoneId("강남구");
+        Long memberId = insertMemberWithZone("resident@example.com", "강남주민", gangnamZoneId, "ACTIVE");
+        String accessToken = jwtTokenProvider.issueAccessToken(memberId);
+
+        // when
+        mockMvc.perform(delete("/api/v1/members/me/zone")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
+                        .header("X-Latitude", OUTSIDE_SEOUL_LAT)
+                        .header("X-Longitude", OUTSIDE_SEOUL_LNG))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.result").value("SUCCESS"));
+
+        // then
+        assertThat(findMemberZoneId(memberId)).isNull();
+    }
+
+    @Test
+    @DisplayName("이미 서울 비거주인 회원이 서울 비거주 변경을 요청하면 400 상태와 M_013 에러를 반환한다.")
+    void clearZone_nonSeoulResident_returns400AlreadyNonResident() throws Exception {
+        // given
+        Long memberId = insertMember("visitor@example.com", "서울방문객");
+        String accessToken = jwtTokenProvider.issueAccessToken(memberId);
+
+        // when & then
+        mockMvc.perform(delete("/api/v1/members/me/zone")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.result").value("ERROR"))
+                .andExpect(jsonPath("$.error.code").value(MemberError.ALREADY_NON_RESIDENT.getCode()))
+                .andExpect(jsonPath("$.error.message").value(MemberError.ALREADY_NON_RESIDENT.getMessage()));
+    }
+
+    @Test
+    @DisplayName("등록 동네 변경 후 30일 이내에 서울 비거주 변경을 요청하면 429 상태와 M_014 에러를 반환하고 DB는 변경되지 않는다.")
+    void clearZone_withinCooldown_returns429ZoneChangeCooldown() throws Exception {
+        // given
+        loadZoneData();
+        Long gangnamZoneId = findZoneId("강남구");
+        Long memberId = insertMember("visitor@example.com", "서울방문객");
+        String accessToken = jwtTokenProvider.issueAccessToken(memberId);
+        mockMvc.perform(patch("/api/v1/members/me/zone")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
+                        .header("X-Latitude", GANGNAM_LAT)
+                        .header("X-Longitude", GANGNAM_LNG))
+                .andExpect(status().isOk());
+
+        // when
+        mockMvc.perform(delete("/api/v1/members/me/zone")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken))
+                .andExpect(status().isTooManyRequests())
+                .andExpect(jsonPath("$.result").value("ERROR"))
+                .andExpect(jsonPath("$.error.code").value(MemberError.ZONE_CHANGE_COOLDOWN.getCode()));
+
+        // then
+        assertThat(findMemberZoneId(memberId)).isEqualTo(gangnamZoneId);
+    }
+
+    @Test
+    @DisplayName("인증 토큰 없이 서울 비거주 변경을 요청하면 401 상태와 UNAUTHORIZED 에러를 반환한다.")
+    void clearZone_withoutToken_returns401Unauthorized() throws Exception {
+        // given & when & then
+        mockMvc.perform(delete("/api/v1/members/me/zone"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.result").value("ERROR"))
+                .andExpect(jsonPath("$.error.code").value(CommonError.UNAUTHORIZED.getCode()));
+    }
+
+    @Test
+    @DisplayName("존재하지 않는 회원의 토큰으로 서울 비거주 변경을 요청하면 404 상태와 NOT_FOUND 에러를 반환한다.")
+    void clearZone_nonExistingMember_returns404NotFound() throws Exception {
+        // given
+        String accessToken = jwtTokenProvider.issueAccessToken(999L);
+
+        // when & then
+        mockMvc.perform(delete("/api/v1/members/me/zone")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.result").value("ERROR"))
+                .andExpect(jsonPath("$.error.code").value(MemberError.NOT_FOUND.getCode()));
+    }
+
+    @Test
+    @DisplayName("탈퇴한 회원의 토큰으로 서울 비거주 변경을 요청하면 400 상태와 INACTIVE_MEMBER 에러를 반환한다.")
+    void clearZone_inactiveMember_returns400InactiveMember() throws Exception {
+        // given
+        loadZoneData();
+        Long gangnamZoneId = findZoneId("강남구");
+        Long memberId = insertMemberWithZone("withdrawn@example.com", "탈퇴유저", gangnamZoneId, "INACTIVE");
+        String accessToken = jwtTokenProvider.issueAccessToken(memberId);
+
+        // when & then
+        mockMvc.perform(delete("/api/v1/members/me/zone")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.result").value("ERROR"))
+                .andExpect(jsonPath("$.error.code").value(MemberError.INACTIVE_MEMBER.getCode()));
+    }
+
+    @Test
+    @DisplayName("OpenAPI 명세(/v3/api-docs)에 서울 비거주 변경 API가 Members 태그와 에러 예시로 문서화된다.")
+    void apiDocs_includesClearZoneEndpoint() throws Exception {
+        // given & when & then
+        mockMvc.perform(get("/v3/api-docs"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.paths['/api/v1/members/me/zone'].delete.tags[0]").value("Members"))
+                .andExpect(jsonPath("$.paths['/api/v1/members/me/zone'].delete.summary").value("서울 비거주로 변경"))
+                .andExpect(jsonPath("$.paths['/api/v1/members/me/zone'].delete.security").doesNotExist())
+                .andExpect(jsonPath("$.paths['/api/v1/members/me/zone'].delete.responses['200'].content['application/json']").exists())
+                .andExpect(jsonPath("$.paths['/api/v1/members/me/zone'].delete.responses['400'].content['application/json'].examples['M_013'].value.error.code").value(MemberError.ALREADY_NON_RESIDENT.getCode()))
+                .andExpect(jsonPath("$.paths['/api/v1/members/me/zone'].delete.responses['400'].content['application/json'].examples['M_009'].value.error.code").value(MemberError.INACTIVE_MEMBER.getCode()))
+                .andExpect(jsonPath("$.paths['/api/v1/members/me/zone'].delete.responses['401'].content['application/json'].examples['G_004'].value.error.code").value(CommonError.UNAUTHORIZED.getCode()))
+                .andExpect(jsonPath("$.paths['/api/v1/members/me/zone'].delete.responses['404'].content['application/json'].examples['M_008'].value.error.code").value(MemberError.NOT_FOUND.getCode()))
+                .andExpect(jsonPath("$.paths['/api/v1/members/me/zone'].delete.responses['429'].content['application/json'].examples['M_014'].value.error.code").value(MemberError.ZONE_CHANGE_COOLDOWN.getCode()));
+    }
+
+    private Long insertMemberWithZone(String email, String nickname, Long zoneId, String status) {
+        return insertMember(
+                email,
+                nickname,
+                "/images/default-profile.png",
+                LocalDate.of(1998, 5, 10),
+                Gender.MALE,
+                zoneId,
+                status
+        );
+    }
+
+    private Long findMemberZoneId(Long memberId) {
+        return jdbcTemplate.queryForObject("SELECT zone_id FROM member WHERE member_id = ?", Long.class, memberId);
     }
 
     private String validImageUrl(String extension) {
