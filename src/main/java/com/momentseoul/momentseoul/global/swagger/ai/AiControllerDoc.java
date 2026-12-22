@@ -1,6 +1,7 @@
 package com.momentseoul.momentseoul.global.swagger.ai;
 
 import com.momentseoul.momentseoul.ai.controller.dto.request.AiQuestionRequest;
+import com.momentseoul.momentseoul.ai.controller.dto.response.AiBriefingResponse;
 import com.momentseoul.momentseoul.ai.controller.dto.response.AiQuestionResponse;
 import com.momentseoul.momentseoul.ai.controller.dto.response.PopularPlacesResponse;
 import com.momentseoul.momentseoul.ai.exception.AiError;
@@ -18,6 +19,28 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 
 @Tag(name = "AI", description = "🤖 AI API - 동네 브리핑, 추천 Q&A, 인기 장소 API")
 public interface AiControllerDoc {
+
+    @Operation(
+            summary = "동네 브리핑 조회",
+            description = "현재 위치 Zone의 최근 7일 게시글을 요약한 한 문장을 반환합니다. "
+                    + "브리핑은 Zone별로 30분 동안 같은 내용을 반환하며, 회원의 질문 횟수를 차감하지 않습니다. "
+                    + "최근 게시글이 없으면 에러가 아닌 200 OK와 안내 문구로 응답합니다."
+    )
+    @Parameters({
+            @Parameter(in = ParameterIn.HEADER, name = "X-Latitude", required = true,
+                    description = "현재 위치 위도", example = "37.4979", schema = @Schema(type = "number")),
+            @Parameter(in = ParameterIn.HEADER, name = "X-Longitude", required = true,
+                    description = "현재 위치 경도", example = "127.0276", schema = @Schema(type = "number"))
+    })
+    @ApiResponse(responseCode = "200", description = "브리핑 또는 안내 문구 반환 성공")
+    @ApiErrorCodes(
+            ai = {AiError.ANSWER_UNAVAILABLE},
+            zone = {ZoneError.MISSING_LOCATION_HEADER, ZoneError.INVALID_COORDINATE, ZoneError.OUT_OF_SERVICE_AREA},
+            common = {CommonError.UNAUTHORIZED}
+    )
+    com.momentseoul.momentseoul.global.response.ApiResponse<AiBriefingResponse> getBriefing(
+            @Parameter(hidden = true) Zone zone
+    );
 
     @Operation(
             summary = "동네 추천 질문",

@@ -25,6 +25,7 @@
 - [백엔드 코드 컨벤션](./docs/convention.md) (`Domain` · `Mapper` · `Service` · `Controller` · `Test`)
 - [시연용 Mock 데이터 적재](./docs/guide/mock-data.md)
 - [GMS(Spring AI) 연동 설정](./docs/guide/gms.md)
+- [동네 브리핑](./docs/guide/ai-briefing.md)
 - [동네 추천 Q&A](./docs/guide/ai-question.md)
 - [동네 인기 장소](./docs/guide/ai-popular-place.md)
 

@@ -1,8 +1,10 @@
 package com.momentseoul.momentseoul.ai.controller;
 
 import com.momentseoul.momentseoul.ai.controller.dto.request.AiQuestionRequest;
+import com.momentseoul.momentseoul.ai.controller.dto.response.AiBriefingResponse;
 import com.momentseoul.momentseoul.ai.controller.dto.response.AiQuestionResponse;
 import com.momentseoul.momentseoul.ai.controller.dto.response.PopularPlacesResponse;
+import com.momentseoul.momentseoul.ai.service.AiBriefingService;
 import com.momentseoul.momentseoul.ai.service.AiQuestionService;
 import com.momentseoul.momentseoul.ai.service.PopularPlaceService;
 import com.momentseoul.momentseoul.auth.util.LoginMemberId;
@@ -22,8 +24,15 @@ import org.springframework.web.bind.annotation.RestController;
 @RequiredArgsConstructor
 public class AiController implements AiControllerDoc {
 
+    private final AiBriefingService aiBriefingService;
     private final AiQuestionService aiQuestionService;
     private final PopularPlaceService popularPlaceService;
+
+    @Override
+    @GetMapping("/briefing")
+    public ApiResponse<AiBriefingResponse> getBriefing(@CurrentZone Zone zone) {
+        return ApiResponse.success(aiBriefingService.getBriefing(zone));
+    }
 
     @Override
     @PostMapping("/questions")

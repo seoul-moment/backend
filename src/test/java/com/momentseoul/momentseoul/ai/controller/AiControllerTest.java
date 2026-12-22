@@ -79,6 +79,51 @@ class AiControllerTest {
     }
 
     @Test
+    @DisplayName("브리핑을 조회하면 200 OK와 요약 문장·KST 생성 일시를 반환한다.")
+    void getBriefing_success_returnsSummary() throws Exception {
+        // given
+        given(chatModel.call(any(Prompt.class))).willReturn(new ChatResponse(
+                List.of(new Generation(new AssistantMessage("{\"summary\": \"카페 이야기가 많아요.\"}")))));
+
+        // when & then
+        mockMvc.perform(authorized(briefing()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.result").value("SUCCESS"))
+                .andExpect(jsonPath("$.data.summary").value("카페 이야기가 많아요."))
+                .andExpect(jsonPath("$.data.generatedAt").value(endsWith("+09:00")));
+    }
+
+    @Test
+    @DisplayName("브리핑 생성에 실패하면 503 상태와 AI_003 에러를 반환한다.")
+    void getBriefing_llmFails_returns503() throws Exception {
+        // given
+        given(chatModel.call(any(Prompt.class))).willThrow(new IllegalStateException("timeout"));
+
+        // when & then
+        mockMvc.perform(authorized(briefing()))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.error.code").value(AiError.ANSWER_UNAVAILABLE.getCode()));
+    }
+
+    @Test
+    @DisplayName("인증 토큰 없이 브리핑을 조회하면 401 상태와 UNAUTHORIZED 에러를 반환한다.")
+    void getBriefing_unauthenticated_returns401() throws Exception {
+        // given & when & then
+        mockMvc.perform(briefing())
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.error.code").value(CommonError.UNAUTHORIZED.getCode()));
+    }
+
+    @Test
+    @DisplayName("위치 헤더 없이 브리핑을 조회하면 400 상태와 Z_001 에러를 반환한다.")
+    void getBriefing_missingLocationHeader_returns400() throws Exception {
+        // given & when & then
+        mockMvc.perform(authorized(get("/api/v1/ai/briefing")))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.code").value(ZoneError.MISSING_LOCATION_HEADER.getCode()));
+    }
+
+    @Test
     @DisplayName("질문하면 200 OK와 답변·근거 게시글·남은 횟수를 반환하고 좌표는 포함하지 않는다.")
     void askQuestion_success_returnsAnswer() throws Exception {
         // given
@@ -220,6 +265,12 @@ class AiControllerTest {
 
     private MockHttpServletRequestBuilder popularPlaces() {
         return get("/api/v1/ai/popular-places")
+                .header("X-Latitude", "37.4981")
+                .header("X-Longitude", "127.0285");
+    }
+
+    private MockHttpServletRequestBuilder briefing() {
+        return get("/api/v1/ai/briefing")
                 .header("X-Latitude", "37.4981")
                 .header("X-Longitude", "127.0285");
     }
