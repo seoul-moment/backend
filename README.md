@@ -23,6 +23,7 @@
 
 - [도메인 명세](./docs/domain/README.md) (`Member`, `Zone`, `Post`, `Comment`, `PostLike`)
 - [백엔드 코드 컨벤션](./docs/convention.md) (`Domain` · `Mapper` · `Service` · `Controller` · `Test`)
+- [시연용 Mock 데이터 적재](./docs/guide/mock-data.md)
 
 ## 개발 워크플로우
 
