@@ -96,6 +96,31 @@ public interface PostControllerDoc {
     );
 
     @Operation(
+            summary = "내가 쓴 글 목록 조회",
+            description = "로그인 회원이 현재 위치 Zone에 작성한 게시글을 최신순으로 조회합니다. "
+                    + "다른 Zone에 작성한 글과 삭제된 글은 제외됩니다. "
+                    + "페이지네이션과 응답 형식은 피드 목록 조회와 같습니다."
+    )
+    @Parameters({
+            @Parameter(in = ParameterIn.HEADER, name = "X-Latitude", required = true,
+                    description = "현재 위치 위도", example = "37.4979", schema = @Schema(type = "number")),
+            @Parameter(in = ParameterIn.HEADER, name = "X-Longitude", required = true,
+                    description = "현재 위치 경도", example = "127.0276", schema = @Schema(type = "number"))
+    })
+    @ApiResponse(responseCode = "200", description = "내가 쓴 글 목록 조회 성공")
+    @ApiErrorCodes(
+            member = {MemberError.NOT_FOUND},
+            zone = {ZoneError.MISSING_LOCATION_HEADER, ZoneError.INVALID_COORDINATE, ZoneError.OUT_OF_SERVICE_AREA},
+            common = {CommonError.UNAUTHORIZED, CommonError.INVALID_REQUEST}
+    )
+    com.momentseoul.momentseoul.global.response.ApiResponse<PostFeedResponse> getMyPosts(
+            @Parameter(hidden = true) Long memberId,
+            @Parameter(hidden = true) Zone zone,
+            @Parameter(description = "이전 페이지 마지막 게시글 ID (첫 페이지는 생략)", example = "120") Long cursor,
+            @Parameter(description = "조회할 게시글 수 (1~50, 기본 20)", example = "20") int size
+    );
+
+    @Operation(
             summary = "게시글 상세 조회",
             description = "현재 위치 Zone에 속한 게시글의 상세 정보를 조회합니다. "
                     + "현재 위치 Zone과 게시글의 Zone이 다르면 조회할 수 없으며 작성 위치 좌표는 반환하지 않습니다."

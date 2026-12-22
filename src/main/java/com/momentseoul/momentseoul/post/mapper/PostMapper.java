@@ -30,6 +30,13 @@ public interface PostMapper {
             @Param("limit") int limit
     );
 
+    List<Post> findAllByMemberIdAndZoneId(
+            @Param("memberId") Long memberId,
+            @Param("zoneId") Long zoneId,
+            @Param("cursor") Long cursor,
+            @Param("limit") int limit
+    );
+
     int updateStatus(Post post);
 
     int updateContent(Post post);

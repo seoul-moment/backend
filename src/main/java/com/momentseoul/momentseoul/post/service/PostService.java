@@ -104,19 +104,20 @@ public class PostService {
         // 2. 다음 페이지 존재 여부를 알기 위해 size + 1개 조회 (현재 Zone의 ACTIVE 게시글, post_id 내림차순)
         List<Post> posts = postMapper.findFeed(zoneId, cursor, size + 1);
 
-        // 3. size보다 많이 조회되면 다음 페이지가 있으므로 초과분 1개는 응답에서 제외
-        boolean hasNext = posts.size() > size;
-        List<Post> pagePosts = hasNext ? posts.subList(0, size) : posts;
+        return toFeedResponse(posts, memberId, size);
+    }
 
-        // 4. 게시글마다 작성자·이미지·좋아요·댓글 정보를 모아 응답 DTO로 변환
-        List<PostFeedItemResponse> items = pagePosts.stream()
-                .map(post -> toFeedItem(post, memberId))
-                .toList();
+    // ===================== 내가 쓴 글 목록 조회 =====================
 
-        // 5. 다음 커서 = 이번 페이지 마지막 게시글 ID (마지막 페이지면 null)
-        Long nextCursor = hasNext ? pagePosts.getLast().getPostId() : null;
+    @Transactional(readOnly = true)
+    public PostFeedResponse getMyPosts(Long memberId, Long zoneId, Long cursor, int size) {
+        // 1. 조회 개수 검증 → 1~50 범위를 벗어나면 400
+        validateFeedSize(size);
 
-        return PostFeedResponse.of(items, nextCursor, hasNext);
+        // 2. 다음 페이지 존재 여부를 알기 위해 size + 1개 조회 (현재 Zone에 본인이 쓴 ACTIVE 게시글, post_id 내림차순)
+        List<Post> posts = postMapper.findAllByMemberIdAndZoneId(memberId, zoneId, cursor, size + 1);
+
+        return toFeedResponse(posts, memberId, size);
     }
 
     // ===================== 게시글 상세 조회 =====================
@@ -204,6 +205,25 @@ public class PostService {
                 .map(latest -> latest.plusHours(24))
                 .filter(availableAt -> availableAt.isAfter(now))
                 .map(availableAt -> availableAt.atZone(clock.getZone()).toOffsetDateTime());
+    }
+
+    /**
+     * size + 1개까지 조회한 게시글을 한 페이지 분량의 응답 DTO로 변환한다.
+     */
+    private PostFeedResponse toFeedResponse(List<Post> posts, Long memberId, int size) {
+        // 1. size보다 많이 조회되면 다음 페이지가 있으므로 초과분 1개는 응답에서 제외
+        boolean hasNext = posts.size() > size;
+        List<Post> pagePosts = hasNext ? posts.subList(0, size) : posts;
+
+        // 2. 게시글마다 작성자·이미지·좋아요·댓글 정보를 모아 응답 DTO로 변환
+        List<PostFeedItemResponse> items = pagePosts.stream()
+                .map(post -> toFeedItem(post, memberId))
+                .toList();
+
+        // 3. 다음 커서 = 이번 페이지 마지막 게시글 ID (마지막 페이지면 null)
+        Long nextCursor = hasNext ? pagePosts.getLast().getPostId() : null;
+
+        return PostFeedResponse.of(items, nextCursor, hasNext);
     }
 
     /**
