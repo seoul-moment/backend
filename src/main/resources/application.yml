@@ -3,3 +3,23 @@ spring:
     name: moment-seoul
   profiles:
     active: dev
+
+  ai:
+    model:
+      # 채팅 외 모델은 사용하지 않으므로 자동 설정을 끈다
+      embedding: none
+      image: none
+      moderation: none
+      audio:
+        speech: none
+        transcription: none
+    openai:
+      # 키가 없어도 애플리케이션은 실행되고, LLM 호출만 실패한다
+      api-key: ${GMS_KEY:}
+      base-url: ${GMS_BASE_URL:https://gms.ssafy.io/gmsapi/api.openai.com/v1}
+      # 프론트엔드 요청 제한 시간(16초) 안에 실패 응답까지 보낼 수 있도록 재시도 없이 12초로 제한한다
+      timeout: 12s
+      max-retries: 0
+      chat:
+        model: ${GMS_CHAT_MODEL:gpt-6-luna}
+        reasoning-effort: ${GMS_REASONING_EFFORT:low}
