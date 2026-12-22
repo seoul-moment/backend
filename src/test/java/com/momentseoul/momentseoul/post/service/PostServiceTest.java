@@ -10,6 +10,7 @@ import com.momentseoul.momentseoul.post.controller.dto.response.PostAvailability
 import com.momentseoul.momentseoul.post.controller.dto.response.PostDetailResponse;
 import com.momentseoul.momentseoul.post.controller.dto.response.PostFeedItemResponse;
 import com.momentseoul.momentseoul.post.controller.dto.response.PostFeedResponse;
+import com.momentseoul.momentseoul.post.domain.PostSort;
 import com.momentseoul.momentseoul.post.exception.PostError;
 import com.momentseoul.momentseoul.support.FixedClockTestConfiguration;
 import com.momentseoul.momentseoul.support.ServiceTest;
@@ -272,7 +273,7 @@ class PostServiceTest {
         Long second = insertPost(memberId, zoneId, "ACTIVE", NOW.minusHours(1));
 
         // when
-        PostFeedResponse response = postService.getFeed(memberId, zoneId, null, 20);
+        PostFeedResponse response = postService.getFeed(memberId, zoneId, null, PostSort.LATEST, null, 20);
 
         // then
         assertThat(response.posts()).extracting(PostFeedItemResponse::postId).containsExactly(second, first);
@@ -288,7 +289,7 @@ class PostServiceTest {
         insertPost(memberId, zoneId, "ACTIVE", NOW.minusHours(1));
 
         // when
-        PostFeedResponse response = postService.getFeed(memberId, zoneId, null, 2);
+        PostFeedResponse response = postService.getFeed(memberId, zoneId, null, PostSort.LATEST, null, 2);
 
         // then
         assertThat(response.posts()).hasSize(2);
@@ -305,7 +306,7 @@ class PostServiceTest {
         Long third = insertPost(memberId, zoneId, "ACTIVE", NOW.minusHours(1));
 
         // when
-        PostFeedResponse response = postService.getFeed(memberId, zoneId, null, 2);
+        PostFeedResponse response = postService.getFeed(memberId, zoneId, null, PostSort.LATEST, null, 2);
 
         // then
         assertThat(response.posts()).extracting(PostFeedItemResponse::postId).containsExactly(third, second);
@@ -320,10 +321,10 @@ class PostServiceTest {
         Long first = insertPost(memberId, zoneId, "ACTIVE", NOW.minusHours(3));
         insertPost(memberId, zoneId, "ACTIVE", NOW.minusHours(2));
         insertPost(memberId, zoneId, "ACTIVE", NOW.minusHours(1));
-        Long nextCursor = postService.getFeed(memberId, zoneId, null, 2).nextCursor();
+        Long nextCursor = postService.getFeed(memberId, zoneId, null, PostSort.LATEST, null, 2).nextCursor();
 
         // when
-        PostFeedResponse response = postService.getFeed(memberId, zoneId, nextCursor, 2);
+        PostFeedResponse response = postService.getFeed(memberId, zoneId, null, PostSort.LATEST, nextCursor, 2);
 
         // then
         assertThat(response.posts()).extracting(PostFeedItemResponse::postId).containsExactly(first);
@@ -340,7 +341,7 @@ class PostServiceTest {
         insertPost(memberId, otherZoneId, "ACTIVE", NOW.minusHours(1));
 
         // when
-        PostFeedResponse response = postService.getFeed(memberId, zoneId, null, 20);
+        PostFeedResponse response = postService.getFeed(memberId, zoneId, null, PostSort.LATEST, null, 20);
 
         // then
         assertThat(response.posts()).extracting(PostFeedItemResponse::postId).containsExactly(postId);
@@ -359,7 +360,7 @@ class PostServiceTest {
         insertComment(postId, commentId);
 
         // when
-        PostFeedResponse response = postService.getFeed(memberId, zoneId, null, 20);
+        PostFeedResponse response = postService.getFeed(memberId, zoneId, null, PostSort.LATEST, null, 20);
 
         // then
         assertThat(response.posts()).singleElement().satisfies(item -> {
@@ -384,7 +385,7 @@ class PostServiceTest {
         insertPost(memberId, zoneId, "ACTIVE", NOW.minusHours(1));
 
         // when
-        PostFeedResponse response = postService.getFeed(memberId, zoneId, null, 20);
+        PostFeedResponse response = postService.getFeed(memberId, zoneId, null, PostSort.LATEST, null, 20);
 
         // then
         assertThat(response.posts()).singleElement().satisfies(item -> {
@@ -405,7 +406,7 @@ class PostServiceTest {
         insertLike(postId, otherMemberId);
 
         // when
-        PostFeedResponse response = postService.getFeed(memberId, zoneId, null, 20);
+        PostFeedResponse response = postService.getFeed(memberId, zoneId, null, PostSort.LATEST, null, 20);
 
         // then
         assertThat(response.posts()).singleElement().satisfies(item -> {
@@ -423,7 +424,7 @@ class PostServiceTest {
         insertPost(authorId, zoneId, "ACTIVE", NOW.minusHours(1));
 
         // when
-        PostFeedResponse response = postService.getFeed(memberId, zoneId, null, 20);
+        PostFeedResponse response = postService.getFeed(memberId, zoneId, null, PostSort.LATEST, null, 20);
 
         // then
         assertThat(response.posts()).singleElement().satisfies(item -> {
@@ -436,7 +437,7 @@ class PostServiceTest {
     @DisplayName("현재 Zone에 게시글이 없으면 빈 목록과 hasNext=false를 반환한다.")
     void getFeed_noPost_returnsEmptyPosts() {
         // when
-        PostFeedResponse response = postService.getFeed(memberId, zoneId, null, 20);
+        PostFeedResponse response = postService.getFeed(memberId, zoneId, null, PostSort.LATEST, null, 20);
 
         // then
         assertThat(response.posts()).isEmpty();
@@ -451,19 +452,100 @@ class PostServiceTest {
         insertPost(memberId, zoneId, "ACTIVE", NOW.minusHours(1));
 
         // when
-        PostFeedResponse response = postService.getFeed(memberId, zoneId, null, 50);
+        PostFeedResponse response = postService.getFeed(memberId, zoneId, null, PostSort.LATEST, null, 50);
 
         // then
         assertThat(response.posts()).hasSize(1);
     }
 
+    @Test
+    @DisplayName("검색어의 앞뒤 공백을 제거하고 본문에 검색어가 있는 게시글만 반환한다.")
+    void getFeed_withKeyword_returnsMatchingPosts() {
+        // given
+        Long postId = insertPost(memberId, zoneId, "ACTIVE", NOW.minusHours(2));
+        jdbcTemplate.update("UPDATE post SET content = '조용한 카페 발견' WHERE post_id = ?", postId);
+        insertPost(memberId, zoneId, "ACTIVE", NOW.minusHours(1));
+
+        // when
+        PostFeedResponse response = postService.getFeed(memberId, zoneId, " 카페 ", PostSort.LATEST, null, 20);
+
+        // then
+        assertThat(response.posts()).extracting(PostFeedItemResponse::postId).containsExactly(postId);
+    }
+
+    @Test
+    @DisplayName("검색어가 공백뿐이면 전체 게시글을 반환한다.")
+    void getFeed_blankKeyword_returnsAllPosts() {
+        // given
+        insertPost(memberId, zoneId, "ACTIVE", NOW.minusHours(1));
+
+        // when
+        PostFeedResponse response = postService.getFeed(memberId, zoneId, "  ", PostSort.LATEST, null, 20);
+
+        // then
+        assertThat(response.posts()).hasSize(1);
+    }
+
+    @Test
+    @DisplayName("이모지를 포함한 검색어가 정확히 50자이면 정상 조회된다.")
+    void getFeed_maxLengthKeyword_returnsPosts() {
+        // given
+        String keyword = "🍀".repeat(50);
+
+        // when
+        PostFeedResponse response = postService.getFeed(memberId, zoneId, keyword, PostSort.LATEST, null, 20);
+
+        // then
+        assertThat(response.posts()).isEmpty();
+    }
+
+    @Test
+    @DisplayName("인기순으로 nextCursor를 따라가면 모든 게시글을 좋아요 많은 순으로 한 번씩 반환한다.")
+    void getFeed_popularWithNextCursor_returnsEachPostOnce() {
+        // given
+        Long otherMemberId = insertMember("member2", zoneId, "ACTIVE");
+        Long mostLiked = insertPost(memberId, zoneId, "ACTIVE", NOW.minusHours(4));
+        Long noLike = insertPost(memberId, zoneId, "ACTIVE", NOW.minusHours(3));
+        Long olderOneLike = insertPost(memberId, zoneId, "ACTIVE", NOW.minusHours(2));
+        Long newerOneLike = insertPost(memberId, zoneId, "ACTIVE", NOW.minusHours(1));
+        insertLike(mostLiked, memberId);
+        insertLike(mostLiked, otherMemberId);
+        insertLike(olderOneLike, memberId);
+        insertLike(newerOneLike, memberId);
+
+        // when
+        PostFeedResponse firstPage = postService.getFeed(memberId, zoneId, null, PostSort.POPULAR, null, 2);
+        PostFeedResponse secondPage = postService.getFeed(
+                memberId, zoneId, null, PostSort.POPULAR, firstPage.nextCursor(), 2);
+
+        // then
+        assertThat(firstPage.posts()).extracting(PostFeedItemResponse::postId)
+                .containsExactly(mostLiked, newerOneLike);
+        assertThat(secondPage.posts()).extracting(PostFeedItemResponse::postId)
+                .containsExactly(olderOneLike, noLike);
+        assertThat(secondPage.hasNext()).isFalse();
+    }
+
     // ===================== getFeed - 실패 =====================
+
+    @Test
+    @DisplayName("검색어가 50자를 초과하면 INVALID_REQUEST 예외가 발생한다.")
+    void getFeed_keywordOverMax_throwsInvalidRequest() {
+        // given
+        String keyword = "가".repeat(51);
+
+        // when & then
+        assertThatThrownBy(() -> postService.getFeed(memberId, zoneId, keyword, PostSort.LATEST, null, 20))
+                .isInstanceOf(CoreException.class)
+                .extracting(e -> ((CoreException) e).getErrorCode())
+                .isEqualTo(CommonError.INVALID_REQUEST);
+    }
 
     @Test
     @DisplayName("size가 0이면 INVALID_REQUEST 예외가 발생한다.")
     void getFeed_zeroSize_throwsInvalidRequest() {
         // when & then
-        assertThatThrownBy(() -> postService.getFeed(memberId, zoneId, null, 0))
+        assertThatThrownBy(() -> postService.getFeed(memberId, zoneId, null, PostSort.LATEST, null, 0))
                 .isInstanceOf(CoreException.class)
                 .extracting(e -> ((CoreException) e).getErrorCode())
                 .isEqualTo(CommonError.INVALID_REQUEST);
@@ -473,7 +555,7 @@ class PostServiceTest {
     @DisplayName("size가 50을 초과하면 INVALID_REQUEST 예외가 발생한다.")
     void getFeed_sizeOverMax_throwsInvalidRequest() {
         // when & then
-        assertThatThrownBy(() -> postService.getFeed(memberId, zoneId, null, 51))
+        assertThatThrownBy(() -> postService.getFeed(memberId, zoneId, null, PostSort.LATEST, null, 51))
                 .isInstanceOf(CoreException.class)
                 .extracting(e -> ((CoreException) e).getErrorCode())
                 .isEqualTo(CommonError.INVALID_REQUEST);
