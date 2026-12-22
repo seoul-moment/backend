@@ -9,6 +9,7 @@ import com.momentseoul.momentseoul.image.exception.ImageError;
 import com.momentseoul.momentseoul.member.controller.dto.response.MemberProfileResponse;
 import com.momentseoul.momentseoul.member.domain.Gender;
 import com.momentseoul.momentseoul.member.exception.MemberError;
+import com.momentseoul.momentseoul.support.FixedClockTestConfiguration;
 import com.momentseoul.momentseoul.support.ServiceTest;
 import com.momentseoul.momentseoul.zone.domain.Zone;
 import com.momentseoul.momentseoul.zone.exception.ZoneError;
@@ -20,6 +21,7 @@ import java.sql.Statement;
 import java.time.Duration;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.OffsetDateTime;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
@@ -1183,6 +1185,247 @@ class MemberServiceTest {
         assertThat(newMemberRow.get("email")).isEqualTo("rejoin@example.com");
         assertThat(newMemberRow.get("nickname")).isEqualTo("재가입유저");
         assertThat(newMemberRow.get("status")).isEqualTo("ACTIVE");
+    }
+
+    @Test
+    @DisplayName("다른 동네가 등록된 회원이 현재 위치 Zone으로 등록 동네를 변경하면 DB의 zone_id와 수정 일시가 갱신된다.")
+    void changeZone_differentRegisteredZone_updatesZoneIdInDb() {
+        // given
+        Long mapoZoneId = insertMapoZone();
+        CurrentLocation gangnamLocation = insertGangnamLocation();
+        Long memberId = insertMember(
+                "resident@example.com", "마포주민", "/images/default-profile.png",
+                LocalDate.of(1998, 5, 10), Gender.MALE, mapoZoneId, "ACTIVE"
+        );
+        LocalDateTime initialUpdatedAt = LocalDateTime.of(2026, 1, 1, 0, 0);
+        jdbcTemplate.update("UPDATE member SET updated_at = ? WHERE member_id = ?", initialUpdatedAt, memberId);
+
+        // when
+        memberService.changeZone(memberId, gangnamLocation.zone());
+
+        // then
+        Map<String, Object> saved = jdbcTemplate.queryForMap(
+                "SELECT zone_id, updated_at FROM member WHERE member_id = ?",
+                memberId
+        );
+        assertThat(((Number) saved.get("zone_id")).longValue()).isEqualTo(gangnamLocation.zone().getZoneId());
+        assertThat((LocalDateTime) saved.get("updated_at")).isAfter(initialUpdatedAt);
+    }
+
+    @Test
+    @DisplayName("서울 비거주(zoneId가 null) 회원이 현재 위치 Zone으로 등록 동네를 변경하면 DB에 zone_id가 저장된다.")
+    void changeZone_nonSeoulResident_savesZoneIdInDb() {
+        // given
+        CurrentLocation gangnamLocation = insertGangnamLocation();
+        Long memberId = insertMember("visitor@example.com", "서울방문객");
+
+        // when
+        memberService.changeZone(memberId, gangnamLocation.zone());
+
+        // then
+        Long savedZoneId = jdbcTemplate.queryForObject(
+                "SELECT zone_id FROM member WHERE member_id = ?",
+                Long.class,
+                memberId
+        );
+        assertThat(savedZoneId).isEqualTo(gangnamLocation.zone().getZoneId());
+    }
+
+    @Test
+    @DisplayName("이미 등록된 동네와 같은 Zone으로 변경하면 SAME_AS_CURRENT_ZONE 예외가 발생하고 DB의 수정 일시가 유지된다.")
+    void changeZone_sameAsRegisteredZone_throwsSameAsCurrentZoneWithoutUpdatingDb() {
+        // given
+        CurrentLocation gangnamLocation = insertGangnamLocation();
+        Long gangnamZoneId = gangnamLocation.zone().getZoneId();
+        Long memberId = insertMember(
+                "resident@example.com", "강남주민", "/images/default-profile.png",
+                LocalDate.of(1998, 5, 10), Gender.MALE, gangnamZoneId, "ACTIVE"
+        );
+        LocalDateTime initialUpdatedAt = LocalDateTime.of(2026, 1, 1, 0, 0);
+        jdbcTemplate.update("UPDATE member SET updated_at = ? WHERE member_id = ?", initialUpdatedAt, memberId);
+
+        // when & then
+        assertThatThrownBy(() -> memberService.changeZone(memberId, gangnamLocation.zone()))
+                .isInstanceOf(CoreException.class)
+                .extracting(e -> ((CoreException) e).getErrorCode())
+                .isEqualTo(MemberError.SAME_AS_CURRENT_ZONE);
+        Map<String, Object> saved = jdbcTemplate.queryForMap(
+                "SELECT zone_id, updated_at FROM member WHERE member_id = ?",
+                memberId
+        );
+        assertThat(((Number) saved.get("zone_id")).longValue()).isEqualTo(gangnamZoneId);
+        assertThat((LocalDateTime) saved.get("updated_at")).isEqualTo(initialUpdatedAt);
+    }
+
+    @Test
+    @DisplayName("존재하지 않는 회원 ID로 등록 동네를 변경하면 NOT_FOUND 예외가 발생한다.")
+    void changeZone_nonExistingMember_throwsNotFound() {
+        // given
+        CurrentLocation gangnamLocation = insertGangnamLocation();
+        Long nonExistingMemberId = 999L;
+
+        // when & then
+        assertThatThrownBy(() -> memberService.changeZone(nonExistingMemberId, gangnamLocation.zone()))
+                .isInstanceOf(CoreException.class)
+                .extracting(e -> ((CoreException) e).getErrorCode())
+                .isEqualTo(MemberError.NOT_FOUND);
+    }
+
+    @Test
+    @DisplayName("탈퇴한 회원이 등록 동네를 변경하면 INACTIVE_MEMBER 예외가 발생하고 DB의 zone_id가 유지된다.")
+    void changeZone_inactiveMember_throwsInactiveMemberWithoutUpdatingDb() {
+        // given
+        CurrentLocation gangnamLocation = insertGangnamLocation();
+        Long memberId = insertMember(
+                "withdrawn@example.com", "탈퇴유저", "/images/default-profile.png",
+                LocalDate.of(1998, 5, 10), Gender.MALE, null, "INACTIVE"
+        );
+
+        // when & then
+        assertThatThrownBy(() -> memberService.changeZone(memberId, gangnamLocation.zone()))
+                .isInstanceOf(CoreException.class)
+                .extracting(e -> ((CoreException) e).getErrorCode())
+                .isEqualTo(MemberError.INACTIVE_MEMBER);
+        Long savedZoneId = jdbcTemplate.queryForObject(
+                "SELECT zone_id FROM member WHERE member_id = ?",
+                Long.class,
+                memberId
+        );
+        assertThat(savedZoneId).isNull();
+    }
+
+    @Test
+    @DisplayName("등록 동네를 변경하면 Redis에 30일 뒤 변경 가능 일시가 30일 TTL로 저장된다.")
+    void changeZone_success_savesCooldownInRedis() {
+        // given
+        CurrentLocation gangnamLocation = insertGangnamLocation();
+        Long memberId = insertMember("visitor@example.com", "서울방문객");
+
+        // when
+        memberService.changeZone(memberId, gangnamLocation.zone());
+
+        // then
+        String redisKey = "member:zone-change-cooldown:" + memberId;
+        String savedAvailableAt = redisTemplate.opsForValue().get(redisKey);
+        assertThat(OffsetDateTime.parse(savedAvailableAt)).isEqualTo(fixedNow().plusDays(30));
+        Long ttl = redisTemplate.getExpire(redisKey, TimeUnit.SECONDS);
+        assertThat(ttl).isNotNull().isPositive().isLessThanOrEqualTo(Duration.ofDays(30).toSeconds());
+    }
+
+    @Test
+    @DisplayName("등록 동네 변경 후 30일 이내에 다시 변경하면 ZONE_CHANGE_COOLDOWN 예외와 변경 가능 일시가 반환되고 DB는 변경되지 않는다.")
+    void changeZone_withinCooldown_throwsZoneChangeCooldownWithoutUpdatingDb() {
+        // given
+        CurrentLocation gangnamLocation = insertGangnamLocation();
+        Long mapoZoneId = insertMapoZone();
+        Long memberId = insertMember(
+                "resident@example.com", "마포주민", "/images/default-profile.png",
+                LocalDate.of(1998, 5, 10), Gender.MALE, mapoZoneId, "ACTIVE"
+        );
+        memberService.clearZone(memberId);
+
+        // when & then
+        assertThatThrownBy(() -> memberService.changeZone(memberId, gangnamLocation.zone()))
+                .isInstanceOf(CoreException.class)
+                .satisfies(e -> {
+                    CoreException exception = (CoreException) e;
+                    assertThat(exception.getErrorCode()).isEqualTo(MemberError.ZONE_CHANGE_COOLDOWN);
+                    assertThat(exception.getData()).isEqualTo(Map.of("availableAt", fixedNow().plusDays(30)));
+                });
+        assertThat(findMemberZoneId(memberId)).isNull();
+    }
+
+    @Test
+    @DisplayName("등록 동네가 있는 회원이 서울 비거주로 변경하면 DB의 zone_id가 NULL로 갱신되고 변경 제한이 기록된다.")
+    void clearZone_memberWithZone_setsZoneIdNullAndSavesCooldown() {
+        // given
+        Long gangnamZoneId = insertGangnamZone();
+        Long memberId = insertMember(
+                "resident@example.com", "강남주민", "/images/default-profile.png",
+                LocalDate.of(1998, 5, 10), Gender.MALE, gangnamZoneId, "ACTIVE"
+        );
+        LocalDateTime initialUpdatedAt = LocalDateTime.of(2026, 1, 1, 0, 0);
+        jdbcTemplate.update("UPDATE member SET updated_at = ? WHERE member_id = ?", initialUpdatedAt, memberId);
+
+        // when
+        memberService.clearZone(memberId);
+
+        // then
+        Map<String, Object> saved = jdbcTemplate.queryForMap(
+                "SELECT zone_id, updated_at FROM member WHERE member_id = ?",
+                memberId
+        );
+        assertThat(saved.get("zone_id")).isNull();
+        assertThat((LocalDateTime) saved.get("updated_at")).isAfter(initialUpdatedAt);
+        assertThat(redisTemplate.hasKey("member:zone-change-cooldown:" + memberId)).isTrue();
+    }
+
+    @Test
+    @DisplayName("이미 서울 비거주인 회원이 서울 비거주로 변경하면 ALREADY_NON_RESIDENT 예외가 발생하고 변경 제한이 기록되지 않는다.")
+    void clearZone_nonSeoulResident_throwsAlreadyNonResidentWithoutCooldown() {
+        // given
+        Long memberId = insertMember("visitor@example.com", "서울방문객");
+
+        // when & then
+        assertThatThrownBy(() -> memberService.clearZone(memberId))
+                .isInstanceOf(CoreException.class)
+                .extracting(e -> ((CoreException) e).getErrorCode())
+                .isEqualTo(MemberError.ALREADY_NON_RESIDENT);
+        assertThat(redisTemplate.hasKey("member:zone-change-cooldown:" + memberId)).isFalse();
+    }
+
+    @Test
+    @DisplayName("등록 동네 변경 후 30일 이내에 서울 비거주로 변경하면 ZONE_CHANGE_COOLDOWN 예외가 발생하고 DB의 zone_id가 유지된다.")
+    void clearZone_withinCooldown_throwsZoneChangeCooldownWithoutUpdatingDb() {
+        // given
+        CurrentLocation gangnamLocation = insertGangnamLocation();
+        Long memberId = insertMember("visitor@example.com", "서울방문객");
+        memberService.changeZone(memberId, gangnamLocation.zone());
+
+        // when & then
+        assertThatThrownBy(() -> memberService.clearZone(memberId))
+                .isInstanceOf(CoreException.class)
+                .extracting(e -> ((CoreException) e).getErrorCode())
+                .isEqualTo(MemberError.ZONE_CHANGE_COOLDOWN);
+        assertThat(findMemberZoneId(memberId)).isEqualTo(gangnamLocation.zone().getZoneId());
+    }
+
+    @Test
+    @DisplayName("존재하지 않는 회원 ID로 서울 비거주 변경을 요청하면 NOT_FOUND 예외가 발생한다.")
+    void clearZone_nonExistingMember_throwsNotFound() {
+        // given
+        Long nonExistingMemberId = 999L;
+
+        // when & then
+        assertThatThrownBy(() -> memberService.clearZone(nonExistingMemberId))
+                .isInstanceOf(CoreException.class)
+                .extracting(e -> ((CoreException) e).getErrorCode())
+                .isEqualTo(MemberError.NOT_FOUND);
+    }
+
+    @Test
+    @DisplayName("탈퇴한 회원이 서울 비거주 변경을 요청하면 INACTIVE_MEMBER 예외가 발생한다.")
+    void clearZone_inactiveMember_throwsInactiveMember() {
+        // given
+        Long gangnamZoneId = insertGangnamZone();
+        Long memberId = insertMember(
+                "withdrawn@example.com", "탈퇴유저", "/images/default-profile.png",
+                LocalDate.of(1998, 5, 10), Gender.MALE, gangnamZoneId, "INACTIVE"
+        );
+
+        // when & then
+        assertThatThrownBy(() -> memberService.clearZone(memberId))
+                .isInstanceOf(CoreException.class)
+                .extracting(e -> ((CoreException) e).getErrorCode())
+                .isEqualTo(MemberError.INACTIVE_MEMBER);
+    }
+
+    private OffsetDateTime fixedNow() {
+        return OffsetDateTime.ofInstant(FixedClockTestConfiguration.FIXED_INSTANT, FixedClockTestConfiguration.ZONE);
+    }
+
+    private Long findMemberZoneId(Long memberId) {
+        return jdbcTemplate.queryForObject("SELECT zone_id FROM member WHERE member_id = ?", Long.class, memberId);
     }
 
     private String validImageUrl(String extension) {

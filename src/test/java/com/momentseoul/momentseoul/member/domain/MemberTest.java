@@ -262,6 +262,72 @@ class MemberTest {
     }
 
     @Test
+    @DisplayName("서울 비거주(zoneId가 null) 회원도 새 Zone ID로 등록 동네를 변경할 수 있다.")
+    void changeZone_nonSeoulResident_updatesZoneId() {
+        // given
+        Member member = createPersistedMember(1L, null);
+
+        // when
+        member.changeZone(3L);
+
+        // then
+        assertThat(member.getZoneId()).isEqualTo(3L);
+    }
+
+    @Test
+    @DisplayName("이미 등록된 동네와 같은 Zone ID로 변경하면 SAME_AS_CURRENT_ZONE 예외가 발생하고 등록 동네가 유지된다.")
+    void changeZone_sameAsCurrentZone_throwsSameAsCurrentZone() {
+        // given
+        Member member = createPersistedMember(1L, 10L);
+
+        // when & then
+        assertThatThrownBy(() -> member.changeZone(10L))
+                .isInstanceOf(CoreException.class)
+                .extracting(e -> ((CoreException) e).getErrorCode())
+                .isEqualTo(MemberError.SAME_AS_CURRENT_ZONE);
+        assertThat(member.getZoneId()).isEqualTo(10L);
+    }
+
+    @Test
+    @DisplayName("등록 동네가 있는 회원이 서울 비거주로 변경하면 zoneId가 null이 된다.")
+    void clearZone_memberWithZone_setsZoneIdNull() {
+        // given
+        Member member = createPersistedMember(1L, 10L);
+
+        // when
+        member.clearZone();
+
+        // then
+        assertThat(member.getZoneId()).isNull();
+    }
+
+    @Test
+    @DisplayName("이미 서울 비거주인 회원이 서울 비거주로 변경하면 ALREADY_NON_RESIDENT 예외가 발생한다.")
+    void clearZone_nonSeoulResident_throwsAlreadyNonResident() {
+        // given
+        Member member = createPersistedMember(1L, null);
+
+        // when & then
+        assertThatThrownBy(member::clearZone)
+                .isInstanceOf(CoreException.class)
+                .extracting(e -> ((CoreException) e).getErrorCode())
+                .isEqualTo(MemberError.ALREADY_NON_RESIDENT);
+    }
+
+    @Test
+    @DisplayName("비활성(INACTIVE) 회원이 서울 비거주로 변경하면 INACTIVE_MEMBER 예외가 발생한다.")
+    void clearZone_inactiveMember_throwsInactiveMember() {
+        // given
+        Member member = createInactiveMember(42L);
+
+        // when & then
+        assertThatThrownBy(member::clearZone)
+                .isInstanceOf(CoreException.class)
+                .extracting(e -> ((CoreException) e).getErrorCode())
+                .isEqualTo(MemberError.INACTIVE_MEMBER);
+    }
+
+    @Test
     @DisplayName("현재 위치 Zone과 등록 동네가 일치하면 RESIDENT, 다르거나 비거주면 VISITOR로 판정한다.")
     void determineResidentType_returnsResidentOnlyWhenZonesMatch() {
         // given
