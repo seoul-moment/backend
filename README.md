@@ -26,6 +26,7 @@
 - [시연용 Mock 데이터 적재](./docs/guide/mock-data.md)
 - [GMS(Spring AI) 연동 설정](./docs/guide/gms.md)
 - [동네 추천 Q&A](./docs/guide/ai-question.md)
+- [동네 인기 장소](./docs/guide/ai-popular-place.md)
 
 ## 개발 워크플로우
 
