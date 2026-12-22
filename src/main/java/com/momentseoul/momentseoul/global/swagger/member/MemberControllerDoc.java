@@ -13,6 +13,7 @@ import com.momentseoul.momentseoul.member.controller.dto.response.MemberProfileR
 import com.momentseoul.momentseoul.member.controller.dto.response.MemberSignUpResponse;
 import com.momentseoul.momentseoul.member.controller.dto.response.ProfileImageUpdateResponse;
 import com.momentseoul.momentseoul.member.exception.MemberError;
+import com.momentseoul.momentseoul.zone.domain.Zone;
 import com.momentseoul.momentseoul.zone.exception.ZoneError;
 import com.momentseoul.momentseoul.zone.resolver.CurrentLocation;
 import io.swagger.v3.oas.annotations.Operation;
@@ -164,6 +165,60 @@ public interface MemberControllerDoc {
     com.momentseoul.momentseoul.global.response.ApiResponse<ProfileImageUpdateResponse> updateProfileImage(
             @Parameter(hidden = true) Long memberId,
             ProfileImageUpdateRequest request
+    );
+
+    @Operation(
+            summary = "등록 동네 변경",
+            description = "요청 본문 없이 X-Latitude·X-Longitude 헤더의 현재 좌표로 판정된 Zone으로 로그인한 회원의 등록 동네를 변경합니다. "
+                    + "현재 위치가 서울 서비스 지역 밖(자치구 경계선 위 포함)이면 변경할 수 없으며, "
+                    + "이미 등록된 동네와 같은 Zone으로 요청하면 M_012 에러를 반환합니다. "
+                    + "등록 동네를 변경하면 30일 동안 다시 변경(서울 비거주로 변경 포함)할 수 없으며, "
+                    + "제한 중 요청하면 429 상태와 함께 error.data.availableAt에 변경 가능 일시를 반환합니다."
+    )
+    @Parameters({
+            @Parameter(in = ParameterIn.HEADER, name = "X-Latitude", required = true,
+                    description = "현재 위치 위도", example = "37.4979", schema = @Schema(type = "number")),
+            @Parameter(in = ParameterIn.HEADER, name = "X-Longitude", required = true,
+                    description = "현재 위치 경도", example = "127.0276", schema = @Schema(type = "number"))
+    })
+    @ApiResponse(responseCode = "200", description = "등록 동네 변경 성공")
+    @ApiErrorCodes(
+            member = {
+                    MemberError.SAME_AS_CURRENT_ZONE,
+                    MemberError.ZONE_CHANGE_COOLDOWN,
+                    MemberError.NOT_FOUND,
+                    MemberError.INACTIVE_MEMBER
+            },
+            zone = {
+                    ZoneError.MISSING_LOCATION_HEADER,
+                    ZoneError.INVALID_COORDINATE,
+                    ZoneError.OUT_OF_SERVICE_AREA
+            },
+            common = {CommonError.UNAUTHORIZED}
+    )
+    com.momentseoul.momentseoul.global.response.ApiResponse<Void> changeZone(
+            @Parameter(hidden = true) Long memberId,
+            @Parameter(hidden = true) Zone zone
+    );
+
+    @Operation(
+            summary = "서울 비거주로 변경",
+            description = "로그인한 회원의 등록 동네를 서울 비거주(zone: null)로 변경합니다. 위치 헤더 없이 서울 밖에서도 요청할 수 있습니다. "
+                    + "이미 서울 비거주인 회원이 요청하면 M_013 에러를 반환합니다. "
+                    + "등록 동네 변경과 같은 30일 변경 제한이 적용되며, 제한 중 요청하면 429 상태와 함께 error.data.availableAt에 변경 가능 일시를 반환합니다."
+    )
+    @ApiResponse(responseCode = "200", description = "서울 비거주로 변경 성공")
+    @ApiErrorCodes(
+            member = {
+                    MemberError.ALREADY_NON_RESIDENT,
+                    MemberError.ZONE_CHANGE_COOLDOWN,
+                    MemberError.NOT_FOUND,
+                    MemberError.INACTIVE_MEMBER
+            },
+            common = {CommonError.UNAUTHORIZED}
+    )
+    com.momentseoul.momentseoul.global.response.ApiResponse<Void> clearZone(
+            @Parameter(hidden = true) Long memberId
     );
 
     @Operation(

@@ -29,5 +29,7 @@ public interface MemberMapper {
 
     int updateProfileImage(Member member);
 
+    int updateZone(Member member);
+
     int updateWithdrawal(Member member);
 }

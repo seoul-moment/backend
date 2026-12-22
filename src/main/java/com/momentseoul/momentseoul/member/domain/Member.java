@@ -90,7 +90,19 @@ public class Member {
         if (newZoneId == null) {
             throw new CoreException(MemberError.INVALID_MEMBER_INFO);
         }
+        if (newZoneId.equals(this.zoneId)) {
+            throw new CoreException(MemberError.SAME_AS_CURRENT_ZONE);
+        }
         this.zoneId = newZoneId;
+        this.updatedAt = LocalDateTime.now();
+    }
+
+    public void clearZone() {
+        validateActive();
+        if (this.zoneId == null) {
+            throw new CoreException(MemberError.ALREADY_NON_RESIDENT);
+        }
+        this.zoneId = null;
         this.updatedAt = LocalDateTime.now();
     }
 

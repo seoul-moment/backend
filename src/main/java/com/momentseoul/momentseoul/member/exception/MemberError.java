@@ -19,7 +19,10 @@ public enum MemberError implements ErrorCode {
     NOT_FOUND("회원을 찾을 수 없습니다.", HttpStatus.NOT_FOUND, "M_008"),
     INACTIVE_MEMBER("이미 탈퇴한 회원입니다.", HttpStatus.BAD_REQUEST, "M_009"),
     INVALID_MEMBER_INFO("필수 회원 정보가 올바르지 않습니다.", HttpStatus.BAD_REQUEST, "M_010"),
-    INVALID_CREDENTIALS("이메일 또는 비밀번호가 올바르지 않습니다.", HttpStatus.BAD_REQUEST, "M_011");
+    INVALID_CREDENTIALS("이메일 또는 비밀번호가 올바르지 않습니다.", HttpStatus.BAD_REQUEST, "M_011"),
+    SAME_AS_CURRENT_ZONE("이미 등록된 동네입니다.", HttpStatus.BAD_REQUEST, "M_012"),
+    ALREADY_NON_RESIDENT("이미 서울 비거주로 등록되어 있습니다.", HttpStatus.BAD_REQUEST, "M_013"),
+    ZONE_CHANGE_COOLDOWN("등록 동네는 마지막 변경 후 30일이 지나야 다시 변경할 수 있습니다.", HttpStatus.TOO_MANY_REQUESTS, "M_014");
 
     private final String message;
     private final HttpStatus status;

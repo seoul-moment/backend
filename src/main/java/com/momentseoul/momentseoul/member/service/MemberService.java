@@ -8,13 +8,17 @@ import com.momentseoul.momentseoul.member.controller.dto.response.MemberProfileR
 import com.momentseoul.momentseoul.member.domain.Gender;
 import com.momentseoul.momentseoul.member.domain.Member;
 import com.momentseoul.momentseoul.member.exception.MemberError;
+import com.momentseoul.momentseoul.member.infrastructure.ZoneChangeCooldownRepository;
 import com.momentseoul.momentseoul.member.mapper.MemberMapper;
 import com.momentseoul.momentseoul.postlike.mapper.PostLikeMapper;
 import com.momentseoul.momentseoul.zone.domain.Zone;
 import com.momentseoul.momentseoul.zone.mapper.ZoneMapper;
 import com.momentseoul.momentseoul.zone.resolver.CurrentLocation;
+import java.time.Clock;
 import java.time.Duration;
 import java.time.LocalDate;
+import java.time.OffsetDateTime;
+import java.util.Map;
 import lombok.RequiredArgsConstructor;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -33,6 +37,8 @@ public class MemberService {
     private final RefreshTokenRepository refreshTokenRepository;
     private final AccessTokenBlacklistRepository accessTokenBlacklistRepository;
     private final ImageUrlValidator imageUrlValidator;
+    private final ZoneChangeCooldownRepository zoneChangeCooldownRepository;
+    private final Clock clock;
 
     public MemberProfileResponse getProfile(Long memberId) {
         Member member = memberMapper.findById(memberId)
@@ -152,6 +158,24 @@ public class MemberService {
     }
 
     @Transactional
+    public void changeZone(Long memberId, Zone currentZone) {
+        Member member = memberMapper.findById(memberId)
+                .orElseThrow(() -> new CoreException(MemberError.NOT_FOUND));
+
+        member.changeZone(currentZone.getZoneId());
+        updateZoneWithCooldown(member);
+    }
+
+    @Transactional
+    public void clearZone(Long memberId) {
+        Member member = memberMapper.findById(memberId)
+                .orElseThrow(() -> new CoreException(MemberError.NOT_FOUND));
+
+        member.clearZone();
+        updateZoneWithCooldown(member);
+    }
+
+    @Transactional
     public void withdraw(
             Long memberId,
             String rawPassword,
@@ -171,6 +195,25 @@ public class MemberService {
 
         refreshTokenRepository.deleteByMemberId(memberId);
         accessTokenBlacklistRepository.blacklist(accessTokenJti, accessTokenRemainingValidity);
+    }
+
+    private void updateZoneWithCooldown(Member member) {
+        Long memberId = member.getMemberId();
+        acquireZoneChangeCooldown(memberId);
+        if (memberMapper.updateZone(member) == 0) {
+            zoneChangeCooldownRepository.deleteByMemberId(memberId);
+            throw new CoreException(MemberError.INACTIVE_MEMBER);
+        }
+    }
+
+    private void acquireZoneChangeCooldown(Long memberId) {
+        Duration cooldown = Duration.ofDays(30);
+        OffsetDateTime availableAt = OffsetDateTime.now(clock).plus(cooldown);
+        if (!zoneChangeCooldownRepository.saveIfAbsent(memberId, availableAt, cooldown)) {
+            OffsetDateTime cooldownEndsAt = zoneChangeCooldownRepository.findAvailableAt(memberId)
+                    .orElse(availableAt);
+            throw new CoreException(MemberError.ZONE_CHANGE_COOLDOWN, Map.of("availableAt", cooldownEndsAt));
+        }
     }
 
     private void verifyPassword(String rawPassword, String encodedPassword) {

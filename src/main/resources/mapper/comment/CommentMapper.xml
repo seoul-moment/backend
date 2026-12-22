@@ -14,6 +14,37 @@
         AND comment_id = #{commentId}
     </select>
 
+    <select id="findAllByPostId" resultType="com.momentseoul.momentseoul.comment.domain.Comment">
+        SELECT comment_id, post_id, member_id, parent_comment_id, content, status, created_at, updated_at
+        FROM comment
+        WHERE status = 'ACTIVE'
+        AND post_id = #{postId}
+        ORDER BY created_at ASC, comment_id ASC
+    </select>
+
+    <update id="updateStatus">
+        UPDATE comment
+        SET status = #{status},
+        updated_at = #{updatedAt}
+        WHERE comment_id = #{commentId}
+    </update>
+
+    <update id="updateContent">
+        UPDATE comment
+        SET content = #{content},
+        updated_at = #{updatedAt}
+        WHERE comment_id = #{commentId}
+        AND status = 'ACTIVE'
+    </update>
+
+    <update id="deleteAllByParentCommentId">
+        UPDATE comment
+        SET status = 'DELETED',
+        updated_at = #{updatedAt}
+        WHERE parent_comment_id = #{parentCommentId}
+        AND status = 'ACTIVE'
+    </update>
+
     <update id="deleteAllByPostId">
         UPDATE comment
         SET status = 'DELETED',

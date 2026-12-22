@@ -48,6 +48,10 @@ dependencies {
     implementation("software.amazon.awssdk:s3")
     implementation("software.amazon.awssdk:apache5-client")
 
+    // AI
+    implementation(platform("org.springframework.ai:spring-ai-bom:${property("springAiVersion")}"))
+    implementation("org.springframework.ai:spring-ai-starter-model-openai")
+
     // Docs
     implementation("org.springdoc:springdoc-openapi-starter-webmvc-ui:3.0.3")
 

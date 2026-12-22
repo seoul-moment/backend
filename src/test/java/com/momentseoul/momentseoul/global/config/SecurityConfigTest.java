@@ -1,6 +1,7 @@
 package com.momentseoul.momentseoul.global.config;
 
 import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.nullValue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.options;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -13,7 +14,6 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.momentseoul.momentseoul.auth.infrastructure.AccessTokenBlacklistRepository;
 import com.momentseoul.momentseoul.auth.jwt.TokenType;
 import com.momentseoul.momentseoul.auth.util.JwtTokenProvider;
-import com.momentseoul.momentseoul.auth.util.LoginMemberId;
 import com.momentseoul.momentseoul.global.error.CommonError;
 import com.momentseoul.momentseoul.global.response.ApiResponse;
 import com.momentseoul.momentseoul.support.ApiTest;
@@ -23,16 +23,18 @@ import java.sql.Statement;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDateTime;
-import java.util.Map;
 import javax.crypto.spec.SecretKeySpec;
+import javax.sql.DataSource;
 import lombok.RequiredArgsConstructor;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.micrometer.metrics.test.autoconfigure.AutoConfigureMetrics;
 import org.springframework.context.annotation.Import;
+import org.springframework.core.io.ClassPathResource;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
 import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.jdbc.support.KeyHolder;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -59,6 +61,7 @@ class SecurityConfigTest {
     private final JwtEncoder jwtEncoder;
     private final AccessTokenBlacklistRepository blacklistRepository;
     private final JdbcTemplate jdbcTemplate;
+    private final DataSource dataSource;
 
     @Test
     @DisplayName("유효한 Access Token으로 보호 경로에 요청하면 인증에 성공하고 @LoginMemberId에 회원 ID가 주입된다.")
@@ -291,28 +294,38 @@ class SecurityConfigTest {
     }
 
     @Test
-    @DisplayName("현재 위치 조회 경로는 인증 토큰 없이 호출하면 @LoginMemberId가 null로 전달된다.")
+    @DisplayName("현재 위치 조회 경로는 인증 토큰 없이 호출하면 @LoginMemberId가 null로 전달되어 residentType이 null이다.")
     void publicEndpoint_currentLocationWithoutToken_allowsAnonymous() throws Exception {
-        // given & when & then
-        mockMvc.perform(get("/api/v1/locations/current"))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.result").value("SUCCESS"))
-                .andExpect(jsonPath("$.data.authenticated").value(false));
-    }
-
-    @Test
-    @DisplayName("현재 위치 조회 경로에 유효한 Access Token을 함께 보내면 @LoginMemberId에 회원 ID가 주입된다.")
-    void publicEndpoint_currentLocationWithValidToken_populatesLoginMemberId() throws Exception {
         // given
-        String accessToken = jwtTokenProvider.issueAccessToken(99L);
+        new ResourceDatabasePopulator(new ClassPathResource("sql/zone-data.sql")).execute(dataSource);
 
         // when & then
         mockMvc.perform(get("/api/v1/locations/current")
-                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken))
+                        .header("X-Latitude", "37.4981")
+                        .header("X-Longitude", "127.0285"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.result").value("SUCCESS"))
-                .andExpect(jsonPath("$.data.authenticated").value(true))
-                .andExpect(jsonPath("$.data.memberId").value(99));
+                .andExpect(jsonPath("$.data.inServiceArea").value(true))
+                .andExpect(jsonPath("$.data.residentType").value(nullValue()));
+    }
+
+    @Test
+    @DisplayName("현재 위치 조회 경로에 유효한 Access Token을 함께 보내면 @LoginMemberId에 회원 ID가 주입되어 residentType이 판정된다.")
+    void publicEndpoint_currentLocationWithValidToken_populatesLoginMemberId() throws Exception {
+        // given
+        new ResourceDatabasePopulator(new ClassPathResource("sql/zone-data.sql")).execute(dataSource);
+        Long memberId = insertActiveMember();
+        String accessToken = jwtTokenProvider.issueAccessToken(memberId);
+
+        // when & then
+        mockMvc.perform(get("/api/v1/locations/current")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
+                        .header("X-Latitude", "37.4981")
+                        .header("X-Longitude", "127.0285"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.result").value("SUCCESS"))
+                .andExpect(jsonPath("$.data.inServiceArea").value(true))
+                .andExpect(jsonPath("$.data.residentType").value("VISITOR"));
     }
 
     @Test
@@ -486,17 +499,6 @@ class SecurityConfigTest {
         @PostMapping("/api/v1/auth/reissue")
         ApiResponse<Void> reissue() {
             return ApiResponse.success();
-        }
-
-        @GetMapping("/api/v1/locations/current")
-        ApiResponse<Map<String, Object>> currentLocation(@LoginMemberId Long memberId) {
-            if (memberId == null) {
-                return ApiResponse.success(Map.of("authenticated", false));
-            }
-            return ApiResponse.success(Map.of(
-                    "authenticated", true,
-                    "memberId", memberId
-            ));
         }
     }
 }

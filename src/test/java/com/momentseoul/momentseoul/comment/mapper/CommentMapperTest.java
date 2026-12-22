@@ -129,6 +129,236 @@ class CommentMapperTest {
         assertThat(found).isEmpty();
     }
 
+    // ===================== findAllByPostId =====================
+
+    @Test
+    @DisplayName("게시글의 ACTIVE 원 댓글과 대댓글을 작성 일시 오름차순으로 모두 조회한다.")
+    void findAllByPostId_activeComments_returnsInCreatedOrder() {
+        // given
+        Long laterRootId = insertComment(postId, null, "ACTIVE", CREATED_AT.plusMinutes(10));
+        Long earlierRootId = insertComment(postId, null, "ACTIVE", CREATED_AT);
+        Long replyId = insertComment(postId, earlierRootId, "ACTIVE", CREATED_AT.plusMinutes(5));
+
+        // when
+        List<Comment> comments = commentMapper.findAllByPostId(postId);
+
+        // then
+        assertThat(comments).extracting(Comment::getCommentId)
+                .containsExactly(earlierRootId, replyId, laterRootId);
+    }
+
+    @Test
+    @DisplayName("작성 일시가 같으면 댓글 ID 오름차순으로 조회한다.")
+    void findAllByPostId_sameCreatedAt_returnsInCommentIdOrder() {
+        // given
+        Long firstId = insertComment(postId, null, "ACTIVE", CREATED_AT);
+        Long secondId = insertComment(postId, null, "ACTIVE", CREATED_AT);
+
+        // when
+        List<Comment> comments = commentMapper.findAllByPostId(postId);
+
+        // then
+        assertThat(comments).extracting(Comment::getCommentId)
+                .containsExactly(firstId, secondId);
+    }
+
+    @Test
+    @DisplayName("삭제된 댓글은 조회 결과에서 제외한다.")
+    void findAllByPostId_deletedComment_excludesDeleted() {
+        // given
+        Long activeId = insertComment(postId, null, "ACTIVE");
+        insertComment(postId, null, "DELETED");
+
+        // when
+        List<Comment> comments = commentMapper.findAllByPostId(postId);
+
+        // then
+        assertThat(comments).extracting(Comment::getCommentId).containsExactly(activeId);
+    }
+
+    @Test
+    @DisplayName("다른 게시글의 댓글은 조회 결과에서 제외한다.")
+    void findAllByPostId_otherPostComment_excludesOtherPost() {
+        // given
+        Long otherPostId = insertPost(memberId, zoneId);
+        Long commentId = insertComment(postId, null, "ACTIVE");
+        insertComment(otherPostId, null, "ACTIVE");
+
+        // when
+        List<Comment> comments = commentMapper.findAllByPostId(postId);
+
+        // then
+        assertThat(comments).extracting(Comment::getCommentId).containsExactly(commentId);
+    }
+
+    @Test
+    @DisplayName("댓글이 없는 게시글이면 빈 목록을 반환한다.")
+    void findAllByPostId_noComment_returnsEmptyList() {
+        // when
+        List<Comment> comments = commentMapper.findAllByPostId(postId);
+
+        // then
+        assertThat(comments).isEmpty();
+    }
+
+    // ===================== updateStatus =====================
+
+    @Test
+    @DisplayName("삭제한 댓글의 상태를 반영하면 status가 DELETED로 바뀌고 updated_at이 갱신된다.")
+    void updateStatus_deletedComment_changesStatusAndUpdatedAt() {
+        // given
+        Long commentId = insertComment(postId, null, "ACTIVE");
+        Comment comment = commentMapper.findById(commentId).orElseThrow();
+        comment.delete(memberId);
+
+        // when
+        commentMapper.updateStatus(comment);
+
+        // then
+        Map<String, Object> row = jdbcTemplate.queryForMap(
+                "SELECT status, updated_at FROM comment WHERE comment_id = ?", commentId);
+        assertThat(row.get("status")).isEqualTo("DELETED");
+        assertThat((LocalDateTime) row.get("updated_at")).isAfter(CREATED_AT);
+    }
+
+    @Test
+    @DisplayName("댓글 상태를 반영해도 같은 게시글의 다른 댓글 상태는 바뀌지 않는다.")
+    void updateStatus_deletedComment_doesNotAffectOtherComments() {
+        // given
+        Long commentId = insertComment(postId, null, "ACTIVE");
+        Long otherCommentId = insertComment(postId, null, "ACTIVE");
+        Comment comment = commentMapper.findById(commentId).orElseThrow();
+        comment.delete(memberId);
+
+        // when
+        commentMapper.updateStatus(comment);
+
+        // then
+        String status = jdbcTemplate.queryForObject(
+                "SELECT status FROM comment WHERE comment_id = ?", String.class, otherCommentId);
+        assertThat(status).isEqualTo("ACTIVE");
+    }
+
+    // ===================== updateContent =====================
+
+    @Test
+    @DisplayName("수정한 댓글의 본문을 반영하면 content와 updated_at이 갱신되고 1건이 반영된다.")
+    void updateContent_updatedComment_changesContentAndUpdatedAt() {
+        // given
+        Long commentId = insertComment(postId, null, "ACTIVE");
+        Comment comment = commentMapper.findById(commentId).orElseThrow();
+        comment.update(memberId, "수정된 댓글");
+
+        // when
+        int updated = commentMapper.updateContent(comment);
+
+        // then
+        assertThat(updated).isEqualTo(1);
+        Map<String, Object> row = jdbcTemplate.queryForMap(
+                "SELECT content, status, created_at, updated_at FROM comment WHERE comment_id = ?", commentId);
+        assertThat(row.get("content")).isEqualTo("수정된 댓글");
+        assertThat(row.get("status")).isEqualTo("ACTIVE");
+        assertThat((LocalDateTime) row.get("created_at")).isEqualTo(CREATED_AT);
+        assertThat((LocalDateTime) row.get("updated_at")).isAfter(CREATED_AT);
+    }
+
+    @Test
+    @DisplayName("댓글 본문을 반영해도 같은 게시글의 다른 댓글 본문은 바뀌지 않는다.")
+    void updateContent_updatedComment_doesNotAffectOtherComments() {
+        // given
+        Long commentId = insertComment(postId, null, "ACTIVE");
+        Long otherCommentId = insertComment(postId, null, "ACTIVE");
+        Comment comment = commentMapper.findById(commentId).orElseThrow();
+        comment.update(memberId, "수정된 댓글");
+
+        // when
+        commentMapper.updateContent(comment);
+
+        // then
+        Map<String, Object> row = jdbcTemplate.queryForMap(
+                "SELECT content, updated_at FROM comment WHERE comment_id = ?", otherCommentId);
+        assertThat(row.get("content")).isEqualTo("댓글 본문");
+        assertThat((LocalDateTime) row.get("updated_at")).isEqualTo(CREATED_AT);
+    }
+
+    @Test
+    @DisplayName("조회 이후 삭제된 댓글은 본문 반영 대상에서 제외되어 content와 updated_at이 유지된다.")
+    void updateContent_deletedAfterRead_keepsContentAndUpdatedAt() {
+        // given
+        Long commentId = insertComment(postId, null, "ACTIVE");
+        Comment comment = commentMapper.findById(commentId).orElseThrow();
+        comment.update(memberId, "수정된 댓글");
+        jdbcTemplate.update("UPDATE comment SET status = 'DELETED' WHERE comment_id = ?", commentId);
+
+        // when
+        int updated = commentMapper.updateContent(comment);
+
+        // then
+        assertThat(updated).isZero();
+        Map<String, Object> row = jdbcTemplate.queryForMap(
+                "SELECT content, updated_at FROM comment WHERE comment_id = ?", commentId);
+        assertThat(row.get("content")).isEqualTo("댓글 본문");
+        assertThat((LocalDateTime) row.get("updated_at")).isEqualTo(CREATED_AT);
+    }
+
+    // ===================== deleteAllByParentCommentId =====================
+
+    @Test
+    @DisplayName("원 댓글의 대댓글을 모두 DELETED로 바꾸고 updated_at을 갱신한다.")
+    void deleteAllByParentCommentId_replies_changesAllToDeleted() {
+        // given
+        Long parentId = insertComment(postId, null, "ACTIVE");
+        insertComment(postId, parentId, "ACTIVE");
+        insertComment(postId, parentId, "ACTIVE");
+
+        // when
+        int deleted = commentMapper.deleteAllByParentCommentId(parentId, DELETED_AT);
+
+        // then
+        assertThat(deleted).isEqualTo(2);
+        List<String> statuses = jdbcTemplate.queryForList(
+                "SELECT status FROM comment WHERE parent_comment_id = ?", String.class, parentId);
+        List<LocalDateTime> updatedAts = jdbcTemplate.queryForList(
+                "SELECT updated_at FROM comment WHERE parent_comment_id = ?", LocalDateTime.class, parentId);
+        assertThat(statuses).containsOnly("DELETED");
+        assertThat(updatedAts).containsOnly(DELETED_AT);
+    }
+
+    @Test
+    @DisplayName("이미 삭제된 대댓글은 갱신 대상에서 제외되어 updated_at이 유지된다.")
+    void deleteAllByParentCommentId_alreadyDeletedReply_keepsUpdatedAt() {
+        // given
+        Long parentId = insertComment(postId, null, "ACTIVE");
+        Long deletedReplyId = insertComment(postId, parentId, "DELETED");
+
+        // when
+        int deleted = commentMapper.deleteAllByParentCommentId(parentId, DELETED_AT);
+
+        // then
+        assertThat(deleted).isZero();
+        LocalDateTime updatedAt = jdbcTemplate.queryForObject(
+                "SELECT updated_at FROM comment WHERE comment_id = ?", LocalDateTime.class, deletedReplyId);
+        assertThat(updatedAt).isEqualTo(CREATED_AT);
+    }
+
+    @Test
+    @DisplayName("다른 원 댓글의 대댓글과 원 댓글 자신은 삭제되지 않는다.")
+    void deleteAllByParentCommentId_otherParentReplyAndParentItself_areNotDeleted() {
+        // given
+        Long parentId = insertComment(postId, null, "ACTIVE");
+        Long otherParentId = insertComment(postId, null, "ACTIVE");
+        Long otherReplyId = insertComment(postId, otherParentId, "ACTIVE");
+
+        // when
+        commentMapper.deleteAllByParentCommentId(parentId, DELETED_AT);
+
+        // then
+        List<String> statuses = jdbcTemplate.queryForList(
+                "SELECT status FROM comment WHERE comment_id IN (?, ?, ?)", String.class,
+                parentId, otherParentId, otherReplyId);
+        assertThat(statuses).containsOnly("ACTIVE");
+    }
+
     // ===================== deleteAllByPostId =====================
 
     @Test
@@ -260,12 +490,16 @@ class CommentMapperTest {
     }
 
     private Long insertComment(Long postId, Long parentCommentId, String status) {
+        return insertComment(postId, parentCommentId, status, CREATED_AT);
+    }
+
+    private Long insertComment(Long postId, Long parentCommentId, String status, LocalDateTime createdAt) {
         return insertAndReturnKey(
                 """
                 INSERT INTO comment (post_id, member_id, parent_comment_id, content, status, created_at, updated_at)
                 VALUES (?, ?, ?, ?, ?, ?, ?)
                 """,
-                postId, memberId, parentCommentId, "댓글 본문", status, CREATED_AT, CREATED_AT
+                postId, memberId, parentCommentId, "댓글 본문", status, createdAt, createdAt
         );
     }
 
