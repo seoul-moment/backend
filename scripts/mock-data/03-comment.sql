@@ -80,28 +80,46 @@ CREATE TEMPORARY TABLE mock_comment_plan AS
 WITH commented_post AS (
     SELECT post_id,
            member_id AS author_id,
+           resident_type AS author_resident_type,
+           zone_id,
            created_at AS post_created_at,
            content AS seed,
            TIMESTAMPDIFF(SECOND, created_at, @mock_now) AS post_age,
            POW(CONV(LEFT(SHA2(CONCAT('comment-count-', content), 256), 8), 16, 10) / 4294967296, 1.5) AS popularity
     FROM mock_post
 ),
-commenter AS (
+candidate AS (
     SELECT cp.*,
            m.member_id AS commenter_id,
            m.nickname AS commenter_nickname,
-           ROW_NUMBER() OVER (
-               PARTITION BY cp.post_id
-               ORDER BY SHA2(CONCAT('commenter-', cp.seed, m.email), 256)
-           ) AS comment_no
+           IF(m.zone_id <=> cp.zone_id, 'RESIDENT', 'VISITOR') AS commenter_resident_type,
+           SHA2(CONCAT('commenter-', cp.seed, m.email), 256) AS pick_hash
     FROM commented_post cp
     JOIN member m ON m.member_id <> cp.author_id
     WHERE m.email LIKE 'mock%@mock.momentseoul.test'
 ),
+picked AS (
+    SELECT c.*,
+           ROW_NUMBER() OVER (PARTITION BY c.post_id, c.commenter_resident_type ORDER BY c.pick_hash) AS pick_no
+    FROM candidate c
+),
+-- 자치구별 회원 수와 관계없이 원 댓글의 약 65%를 해당 자치구 주민이 작성하도록 주민과 방문객을 섞는다.
+commenter AS (
+    SELECT p.*,
+           ROW_NUMBER() OVER (
+               PARTITION BY p.post_id
+               ORDER BY (p.pick_no - CONV(LEFT(p.pick_hash, 8), 16, 10) / 4294967296)
+                            / IF(p.commenter_resident_type = 'RESIDENT', 0.6, 0.4),
+                        p.pick_hash
+           ) AS comment_no
+    FROM picked p
+),
 root_comment AS (
     SELECT c.post_id,
            c.author_id,
+           c.author_resident_type,
            c.commenter_id,
+           c.commenter_resident_type,
            c.commenter_nickname,
            c.seed,
            t.content,
@@ -126,7 +144,9 @@ replied AS (
 )
 SELECT post_id,
        author_id,
+       author_resident_type,
        commenter_id,
+       commenter_resident_type,
        content,
        created_at,
        IF(reply_rand < 0.75, author_reply, NULL) AS author_reply,
@@ -140,14 +160,14 @@ FROM replied;
 -- ===================== 3. 저장 =====================
 
 -- 원 댓글
-INSERT INTO comment (post_id, member_id, parent_comment_id, content, status, created_at, updated_at)
-SELECT post_id, commenter_id, NULL, content, 'ACTIVE', created_at, created_at
+INSERT INTO comment (post_id, member_id, resident_type, parent_comment_id, content, status, created_at, updated_at)
+SELECT post_id, commenter_id, commenter_resident_type, NULL, content, 'ACTIVE', created_at, created_at
 FROM mock_comment_plan
 ORDER BY created_at, post_id, commenter_id;
 
 -- 게시글 작성자의 대댓글
-INSERT INTO comment (post_id, member_id, parent_comment_id, content, status, created_at, updated_at)
-SELECT cp.post_id, cp.author_id, c.comment_id, cp.author_reply, 'ACTIVE',
+INSERT INTO comment (post_id, member_id, resident_type, parent_comment_id, content, status, created_at, updated_at)
+SELECT cp.post_id, cp.author_id, cp.author_resident_type, c.comment_id, cp.author_reply, 'ACTIVE',
        cp.reply_created_at, cp.reply_created_at
 FROM mock_comment_plan cp
          JOIN comment c ON c.post_id = cp.post_id
@@ -157,8 +177,8 @@ WHERE cp.author_reply IS NOT NULL
 ORDER BY cp.reply_created_at, c.comment_id;
 
 -- 원 댓글 작성자의 답글: 대댓글에 단 답글도 parent_comment_id는 원 댓글로 저장한다. (depth 1)
-INSERT INTO comment (post_id, member_id, parent_comment_id, content, status, created_at, updated_at)
-SELECT cp.post_id, cp.commenter_id, c.comment_id, CONCAT('@', author.nickname, ' ', cp.thanks_reply), 'ACTIVE',
+INSERT INTO comment (post_id, member_id, resident_type, parent_comment_id, content, status, created_at, updated_at)
+SELECT cp.post_id, cp.commenter_id, cp.commenter_resident_type, c.comment_id, CONCAT('@', author.nickname, ' ', cp.thanks_reply), 'ACTIVE',
        cp.thanks_created_at, cp.thanks_created_at
 FROM mock_comment_plan cp
          JOIN comment c ON c.post_id = cp.post_id
