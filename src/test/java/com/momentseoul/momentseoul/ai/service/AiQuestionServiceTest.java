@@ -12,7 +12,11 @@ import static org.mockito.Mockito.verify;
 
 import com.momentseoul.momentseoul.ai.controller.dto.response.AiAnswerPostResponse;
 import com.momentseoul.momentseoul.ai.controller.dto.response.AiQuestionResponse;
+import com.momentseoul.momentseoul.ai.domain.AiConversation;
+import com.momentseoul.momentseoul.ai.domain.AnswerIntent;
+import com.momentseoul.momentseoul.ai.domain.ConversationTurn;
 import com.momentseoul.momentseoul.ai.exception.AiError;
+import com.momentseoul.momentseoul.ai.infrastructure.AiConversationRepository;
 import com.momentseoul.momentseoul.ai.infrastructure.AiQuestionUsageRepository;
 import com.momentseoul.momentseoul.global.error.CoreException;
 import com.momentseoul.momentseoul.post.domain.Post;
@@ -52,6 +56,7 @@ class AiQuestionServiceTest {
 
     private final AiQuestionService aiQuestionService;
     private final AiQuestionUsageRepository aiQuestionUsageRepository;
+    private final AiConversationRepository aiConversationRepository;
     private final ZoneService zoneService;
     private final JdbcTemplate jdbcTemplate;
     private final DataSource dataSource;
@@ -82,7 +87,7 @@ class AiQuestionServiceTest {
         givenAnswer(2L, 1L);
 
         // when
-        AiQuestionResponse response = aiQuestionService.ask(MEMBER_ID, gangnam, "카페 추천해줘");
+        AiQuestionResponse response = aiQuestionService.ask(MEMBER_ID, gangnam, "카페 추천해줘", null);
 
         // then
         assertThat(response.title()).isEqualTo("제목");
@@ -103,7 +108,7 @@ class AiQuestionServiceTest {
         givenAnswer(1L);
 
         // when
-        aiQuestionService.ask(MEMBER_ID, gangnam, "카페 추천해줘");
+        aiQuestionService.ask(MEMBER_ID, gangnam, "카페 추천해줘", null);
 
         // then
         assertThat(capturePostIds(List.of())).containsExactly(2L, 1L);
@@ -118,7 +123,7 @@ class AiQuestionServiceTest {
         givenAnswer(1L);
 
         // when
-        aiQuestionService.ask(MEMBER_ID, gangnam, "선릉 역 근처 카페 추천해줘");
+        aiQuestionService.ask(MEMBER_ID, gangnam, "선릉 역 근처 카페 추천해줘", null);
 
         // then
         assertThat(capturePostIds(List.of("선릉역"))).containsExactly(1L);
@@ -134,7 +139,7 @@ class AiQuestionServiceTest {
         givenAnswer(1L);
 
         // when
-        AiQuestionResponse response = aiQuestionService.ask(MEMBER_ID, zone, "강남역 카페 추천해줘");
+        AiQuestionResponse response = aiQuestionService.ask(MEMBER_ID, zone, "강남역 카페 추천해줘", null);
 
         // then
         assertThat(response.posts()).extracting(AiAnswerPostResponse::postId).containsExactly(1L);
@@ -151,7 +156,7 @@ class AiQuestionServiceTest {
         insertPost(1L, SEOLLEUNG, NOW.minusDays(1));
 
         // when
-        AiQuestionResponse response = aiQuestionService.ask(MEMBER_ID, gangnam, question);
+        AiQuestionResponse response = aiQuestionService.ask(MEMBER_ID, gangnam, question, null);
 
         // then
         assertThat(response.title()).isEqualTo(expectedTitle);
@@ -167,7 +172,7 @@ class AiQuestionServiceTest {
         insertPost(1L, DOSAN_PARK, NOW.minusDays(1));
 
         // when
-        AiQuestionResponse response = aiQuestionService.ask(MEMBER_ID, gangnam, "선릉역 카페 추천해줘");
+        AiQuestionResponse response = aiQuestionService.ask(MEMBER_ID, gangnam, "선릉역 카페 추천해줘", null);
 
         // then
         assertThat(response.posts()).isEmpty();
@@ -183,7 +188,7 @@ class AiQuestionServiceTest {
         givenAnswer(999L);
 
         // when
-        AiQuestionResponse response = aiQuestionService.ask(MEMBER_ID, gangnam, "카페 추천해줘");
+        AiQuestionResponse response = aiQuestionService.ask(MEMBER_ID, gangnam, "카페 추천해줘", null);
 
         // then
         assertThat(response.title()).isEqualTo("질문과 관련된 게시글을 찾지 못했습니다.");
@@ -199,7 +204,7 @@ class AiQuestionServiceTest {
         givenAnswer(999L, 7L, 7L, 6L, 5L, 4L, 3L, 2L);
 
         // when
-        AiQuestionResponse response = aiQuestionService.ask(MEMBER_ID, gangnam, "카페 추천해줘");
+        AiQuestionResponse response = aiQuestionService.ask(MEMBER_ID, gangnam, "카페 추천해줘", null);
 
         // then
         assertThat(response.posts()).extracting(AiAnswerPostResponse::postId).containsExactly(7L, 6L, 5L, 4L, 3L);
@@ -210,11 +215,11 @@ class AiQuestionServiceTest {
     void ask_generationFails_restoresUsage() {
         // given
         insertPost(1L, SEOLLEUNG, NOW.minusDays(1));
-        given(aiAnswerGenerator.generate(anyString(), anyString(), anyList(), anyList()))
+        given(aiAnswerGenerator.generate(anyString(), anyString(), anyList(), anyList(), anyList()))
                 .willThrow(new CoreException(AiError.ANSWER_UNAVAILABLE));
 
         // when & then
-        assertThatThrownBy(() -> aiQuestionService.ask(MEMBER_ID, gangnam, "카페 추천해줘"))
+        assertThatThrownBy(() -> aiQuestionService.ask(MEMBER_ID, gangnam, "카페 추천해줘", null))
                 .isInstanceOf(CoreException.class)
                 .extracting(e -> ((CoreException) e).getErrorCode())
                 .isEqualTo(AiError.ANSWER_UNAVAILABLE);
@@ -229,7 +234,7 @@ class AiQuestionServiceTest {
         IntStream.range(0, 20).forEach(i -> aiQuestionUsageRepository.increaseIfBelow(MEMBER_ID, TODAY, 20));
 
         // when & then
-        assertThatThrownBy(() -> aiQuestionService.ask(MEMBER_ID, gangnam, "카페 추천해줘"))
+        assertThatThrownBy(() -> aiQuestionService.ask(MEMBER_ID, gangnam, "카페 추천해줘", null))
                 .isInstanceOf(CoreException.class)
                 .extracting(e -> ((CoreException) e).getErrorCode())
                 .isEqualTo(AiError.DAILY_LIMIT_EXCEEDED);
@@ -237,18 +242,142 @@ class AiQuestionServiceTest {
         assertThat(aiQuestionUsageRepository.count(MEMBER_ID, TODAY)).isEqualTo(20);
     }
 
+    @Test
+    @DisplayName("응답의 대화 ID로 이어서 질문하면 이전 질문과 답변을 LLM에 전달한다.")
+    void ask_withConversationId_sendsHistory() {
+        // given
+        insertPost(1L, SEOLLEUNG, NOW.minusDays(1));
+        givenAnswer(1L);
+        String conversationId = askNew("엄마랑 갈 만한 곳").conversationId();
+
+        // when
+        AiQuestionResponse response = aiQuestionService.ask(MEMBER_ID, gangnam, "거기 더 알려줘", conversationId);
+
+        // then
+        assertThat(response.conversationId()).isEqualTo(conversationId);
+        verify(aiAnswerGenerator).generate(eq("거기 더 알려줘"), anyString(), anyList(), anyList(),
+                eq(List.of(new ConversationTurn("엄마랑 갈 만한 곳", "제목", "설명", List.of(1L)))));
+        assertThat(findConversation(conversationId).turns()).extracting(ConversationTurn::question)
+                .containsExactly("엄마랑 갈 만한 곳", "거기 더 알려줘");
+    }
+
+    @Test
+    @DisplayName("다른 추천을 원하면 LLM이 다시 골라도 이미 추천한 게시글은 제외한다.")
+    void ask_alternative_excludesRecommendedPosts() {
+        // given
+        insertPost(1L, SEOLLEUNG, NOW.minusDays(1));
+        insertPost(2L, SEOLLEUNG, NOW.minusDays(1));
+        givenAnswer(1L);
+        String conversationId = askNew("엄마랑 갈 만한 곳").conversationId();
+        givenAnswer(AnswerIntent.ALTERNATIVE, 1L, 2L);
+
+        // when
+        AiQuestionResponse response = aiQuestionService.ask(MEMBER_ID, gangnam, "싫어 다른 곳", conversationId);
+
+        // then
+        assertThat(response.posts()).extracting(AiAnswerPostResponse::postId).containsExactly(2L);
+    }
+
+    @Test
+    @DisplayName("이미 추천한 게시글 외에 추천할 글이 없으면 더 추천할 글이 없다고 안내한다.")
+    void ask_alternativeWithoutNewPost_returnsNoMorePost() {
+        // given
+        insertPost(1L, SEOLLEUNG, NOW.minusDays(1));
+        givenAnswer(1L);
+        String conversationId = askNew("엄마랑 갈 만한 곳").conversationId();
+        givenAnswer(AnswerIntent.ALTERNATIVE, 1L);
+
+        // when
+        AiQuestionResponse response = aiQuestionService.ask(MEMBER_ID, gangnam, "싫어 다른 곳", conversationId);
+
+        // then
+        assertThat(response.title()).isEqualTo("더 추천할 게시글을 찾지 못했습니다.");
+        assertThat(response.posts()).isEmpty();
+        assertThat(response.remainingCount()).isEqualTo(18);
+    }
+
+    @Test
+    @DisplayName("이전 추천을 자세히 물으면 이미 추천한 게시글을 다시 근거로 사용한다.")
+    void ask_detail_reusesRecommendedPosts() {
+        // given
+        insertPost(1L, SEOLLEUNG, NOW.minusDays(1));
+        givenAnswer(1L);
+        String conversationId = askNew("엄마랑 갈 만한 곳").conversationId();
+        givenAnswer(AnswerIntent.DETAIL, 1L);
+
+        // when
+        AiQuestionResponse response = aiQuestionService.ask(MEMBER_ID, gangnam, "거기 더 알려줘", conversationId);
+
+        // then
+        assertThat(response.posts()).extracting(AiAnswerPostResponse::postId).containsExactly(1L);
+    }
+
+    @Test
+    @DisplayName("질문이 모호하면 근거 게시글 없이 LLM이 되묻는 문장을 반환한다.")
+    void ask_clarify_returnsQuestionWithoutPosts() {
+        // given
+        insertPost(1L, SEOLLEUNG, NOW.minusDays(1));
+        givenAnswer(AnswerIntent.CLARIFY);
+
+        // when
+        AiQuestionResponse response = askNew("음 별로");
+
+        // then
+        assertThat(response.title()).isEqualTo("제목");
+        assertThat(response.posts()).isEmpty();
+        assertThat(response.remainingCount()).isEqualTo(19);
+    }
+
+    @Test
+    @DisplayName("조회되지 않는 대화 ID로 질문하면 에러 없이 새 대화를 시작한다.")
+    void ask_unknownConversationId_startsNewConversation() {
+        // given
+        insertPost(1L, SEOLLEUNG, NOW.minusDays(1));
+        givenAnswer(1L);
+
+        // when
+        AiQuestionResponse response = aiQuestionService.ask(MEMBER_ID, gangnam, "카페 추천해줘", "expired-id");
+
+        // then
+        assertThat(response.conversationId()).isNotBlank().isNotEqualTo("expired-id");
+        assertThat(findConversation(response.conversationId()).turns()).hasSize(1);
+    }
+
+    @Test
+    @DisplayName("역 안내처럼 LLM을 호출하지 않은 응답도 대화에 저장한다.")
+    void ask_guideResponse_isSavedInConversation() {
+        // given & when
+        AiQuestionResponse response = askNew("성수역 카페 추천해줘");
+
+        // then
+        assertThat(findConversation(response.conversationId()).turns()).containsExactly(new ConversationTurn(
+                "성수역 카페 추천해줘", response.title(), response.description(), List.of()));
+    }
+
+    private AiQuestionResponse askNew(String question) {
+        return aiQuestionService.ask(MEMBER_ID, gangnam, question, null);
+    }
+
+    private AiConversation findConversation(String conversationId) {
+        return aiConversationRepository.find(MEMBER_ID, gangnam.getZoneId(), conversationId).orElseThrow();
+    }
+
     private void givenAnswer(Long... postIds) {
-        given(aiAnswerGenerator.generate(anyString(), anyString(), anyList(), anyList()))
-                .willReturn(new GeneratedAnswer("제목", "설명", List.of(postIds)));
+        givenAnswer(AnswerIntent.NEW, postIds);
+    }
+
+    private void givenAnswer(AnswerIntent intent, Long... postIds) {
+        given(aiAnswerGenerator.generate(anyString(), anyString(), anyList(), anyList(), anyList()))
+                .willReturn(new GeneratedAnswer(intent, "제목", "설명", List.of(postIds)));
     }
 
     private void verifyLlmNotCalled() {
-        verify(aiAnswerGenerator, never()).generate(any(), any(), any(), any());
+        verify(aiAnswerGenerator, never()).generate(any(), any(), any(), any(), any());
     }
 
     private List<Long> capturePostIds(List<String> expectedStationNames) {
         ArgumentCaptor<List<Post>> posts = ArgumentCaptor.captor();
-        verify(aiAnswerGenerator).generate(anyString(), eq("강남구"), eq(expectedStationNames), posts.capture());
+        verify(aiAnswerGenerator).generate(anyString(), eq("강남구"), eq(expectedStationNames), posts.capture(), eq(List.of()));
         return posts.getValue().stream().map(Post::getPostId).toList();
     }
 
