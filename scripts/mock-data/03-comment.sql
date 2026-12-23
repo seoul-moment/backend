@@ -63,6 +63,7 @@ VALUES ('CAFE', '혹시 주차 가능한가요?', '저는 걸어가서 잘 모�
 -- ===================== 2. 댓글 배정 =====================
 
 -- 게시글마다 0~8건을 배정한다. 최근 글일수록 댓글이 쌓일 시간이 짧으므로 10분당 1건으로 제한한다.
+-- 시연 계정의 글에는 4건 이상 배정한다.
 -- 한 게시글 안에서는 같은 회원이나 같은 문장이 원 댓글로 두 번 나오지 않는다.
 CREATE TEMPORARY TABLE mock_chosen_template AS
 SELECT mp.post_id,
@@ -85,7 +86,10 @@ WITH commented_post AS (
            created_at AS post_created_at,
            content AS seed,
            TIMESTAMPDIFF(SECOND, created_at, @mock_now) AS post_age,
-           POW(CONV(LEFT(SHA2(CONCAT('comment-count-', content), 256), 8), 16, 10) / 4294967296, 1.5) AS popularity
+           GREATEST(
+               POW(CONV(LEFT(SHA2(CONCAT('comment-count-', content), 256), 8), 16, 10) / 4294967296, 1.5),
+               IF(is_demo, 0.5, 0)
+           ) AS popularity
     FROM mock_post
 ),
 candidate AS (
@@ -187,3 +191,16 @@ FROM mock_comment_plan cp
          JOIN member author ON author.member_id = cp.author_id
 WHERE cp.thanks_reply IS NOT NULL
 ORDER BY cp.thanks_created_at, c.comment_id;
+
+-- ===================== 4. 수정 일시 =====================
+
+-- 약 4%는 작성 후 1시간 안에 수정한 댓글로 만들어 "수정됨" 표시를 확인할 수 있게 한다.
+UPDATE comment c
+    JOIN mock_post mp ON mp.post_id = c.post_id
+    JOIN member m ON m.member_id = c.member_id
+SET c.updated_at = c.created_at + INTERVAL 1 + FLOOR(
+        CONV(LEFT(SHA2(CONCAT('comment-edit-time-', mp.content, m.email, c.content), 256), 8), 16, 10) / 4294967296
+            * (LEAST(TIMESTAMPDIFF(SECOND, c.created_at, @mock_now), 3600) - 1)
+    ) SECOND
+WHERE c.created_at < @mock_now
+  AND CONV(LEFT(SHA2(CONCAT('comment-edit-', mp.content, m.email, c.content), 256), 8), 16, 10) / 4294967296 < 0.04;

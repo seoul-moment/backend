@@ -127,7 +127,7 @@ UPDATE mock_member_persona p
 
 -- ===================== 3. 시연 계정 =====================
 
--- 24시간 작성 제한에 걸리지 않도록 게시글·댓글·좋아요를 만들지 않는다.
+-- 게시글은 02-post.sql, 본인 글에 단 대댓글은 03-comment.sql에서 만든다. 좋아요는 누르지 않은 상태로 둔다.
 INSERT INTO member (email, nickname, password, profile_image_url, birth_date, gender,
                     zone_id, status, created_at, updated_at)
 SELECT demo.email,
