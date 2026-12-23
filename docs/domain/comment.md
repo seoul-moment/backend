@@ -7,6 +7,7 @@
 - comment_id: 댓글 Id (PK)
 - post_id: 게시글 Id (FK → Post)
 - member_id: 작성자 Id (FK → Member)
+- resident_type: 작성 시점 주민/방문객 구분 (RESIDENT, VISITOR)
 - parent_comment_id: 부모 댓글 Id (FK → Comment, Nullable) (원 댓글인 경우 NULL, 대댓글인 경우 원 댓글 Id)
 - content: 내용
 - status: 상태 (ACTIVE, DELETED)
@@ -20,6 +21,7 @@
 - 댓글은 현재 위치 Zone이 게시글의 Zone과 같은 회원만 작성할 수 있다.
 - 삭제(DELETED)된 게시글에는 댓글을 작성할 수 없다.
 - 댓글은 본문(content)을 1자 이상 500자 이하로 필수로 입력해야 한다.
+- 댓글과 대댓글 작성 시 작성 시점의 작성자 주민/방문객 구분(resident_type)이 자동으로 함께 저장된다.
 
 ### 대댓글
 
@@ -33,6 +35,8 @@
 
 - 댓글은 게시글 조회 규칙을 따른다 (현재 위치 Zone이 게시글의 Zone과 같을 때만 열람 가능).
 - 삭제(DELETED)된 댓글은 조회되지 않는다.
+- 작성 시점에 저장된 `resident_type`을 원 댓글과 대댓글에 함께 제공하여 주민/방문객 뱃지로 표시한다.
+    - 작성자가 이후 등록 동네를 변경하거나 탈퇴하더라도 기존 댓글의 `resident_type`은 작성 당시 값으로 유지된다.
 - 탈퇴한 회원의 댓글은 유지되며, 작성자는 "탈퇴한 회원"으로 표시한다.
 
 ### 수정
@@ -40,6 +44,7 @@
 - 댓글은 작성자 본인만 수정할 수 있다.
 - 현재 위치 Zone이 게시글의 Zone과 같을 때만 수정할 수 있다.
 - 작성 시와 동일한 규칙(1자 이상 500자 이하)을 적용하며, 수정 시 updated_at을 갱신한다.
+- `resident_type`은 수정할 수 없다.
 
 ### 삭제
 
