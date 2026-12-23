@@ -7,6 +7,7 @@ import com.momentseoul.momentseoul.comment.service.CommentService;
 import com.momentseoul.momentseoul.post.controller.dto.response.PostAvailabilityResponse;
 import com.momentseoul.momentseoul.post.controller.dto.response.PostFeedItemResponse;
 import com.momentseoul.momentseoul.post.controller.dto.response.PostFeedResponse;
+import com.momentseoul.momentseoul.post.domain.PostSort;
 import com.momentseoul.momentseoul.post.service.PostService;
 import com.momentseoul.momentseoul.support.FixedClockTestConfiguration;
 import com.momentseoul.momentseoul.support.ServiceTest;
@@ -228,7 +229,7 @@ class MockDataScriptTest {
         loadMockData();
 
         // when
-        PostFeedResponse response = postService.getFeed(findDemoMemberId(), findZoneId(zoneName), null, 50);
+        PostFeedResponse response = postService.getFeed(findDemoMemberId(), findZoneId(zoneName), null, PostSort.LATEST, null, 50);
 
         // then
         assertThat(response.posts()).hasSize(50);

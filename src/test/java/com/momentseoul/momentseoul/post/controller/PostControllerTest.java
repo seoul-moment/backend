@@ -433,6 +433,43 @@ class PostControllerTest {
     }
 
     @Test
+    @DisplayName("검색어와 인기순을 함께 전달하면 검색된 게시글을 좋아요 많은 순으로 반환한다.")
+    void getFeed_withKeywordAndPopularSort_returnsMatchingPostsByLikes() throws Exception {
+        // given
+        Long liked = insertPost(memberId, gangnamZoneId, LocalDateTime.now().minusHours(3));
+        Long newer = insertPost(memberId, gangnamZoneId, LocalDateTime.now().minusHours(2));
+        Long other = insertPost(memberId, gangnamZoneId, LocalDateTime.now().minusHours(1));
+        jdbcTemplate.update("UPDATE post SET content = '산책로' WHERE post_id = ?", other);
+        jdbcTemplate.update("INSERT INTO post_like (post_id, member_id, created_at) VALUES (?, ?, NOW())",
+                liked, memberId);
+
+        // when & then
+        mockMvc.perform(get("/api/v1/posts")
+                        .param("keyword", "게시글")
+                        .param("sort", "POPULAR")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
+                        .header("X-Latitude", GANGNAM_LAT)
+                        .header("X-Longitude", GANGNAM_LNG))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.posts.length()").value(2))
+                .andExpect(jsonPath("$.data.posts[0].postId").value(liked))
+                .andExpect(jsonPath("$.data.posts[1].postId").value(newer));
+    }
+
+    @Test
+    @DisplayName("지원하지 않는 정렬 기준을 전달하면 400 상태와 INVALID_REQUEST 에러를 반환한다.")
+    void getFeed_unknownSort_returns400() throws Exception {
+        // when & then
+        mockMvc.perform(get("/api/v1/posts")
+                        .param("sort", "OLDEST")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
+                        .header("X-Latitude", GANGNAM_LAT)
+                        .header("X-Longitude", GANGNAM_LNG))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.code").value(CommonError.INVALID_REQUEST.getCode()));
+    }
+
+    @Test
     @DisplayName("삭제된 게시글은 피드에 포함되지 않는다.")
     void getFeed_deletedPost_isExcluded() throws Exception {
         // given

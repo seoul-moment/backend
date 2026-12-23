@@ -3,12 +3,15 @@ package com.momentseoul.momentseoul.post.mapper;
 import com.momentseoul.momentseoul.member.domain.ResidentType;
 import com.momentseoul.momentseoul.post.domain.Post;
 import com.momentseoul.momentseoul.post.domain.PostImage;
+import com.momentseoul.momentseoul.post.domain.PostSort;
 import com.momentseoul.momentseoul.post.domain.PostStatus;
 import com.momentseoul.momentseoul.support.RepositoryTest;
 import lombok.RequiredArgsConstructor;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.jdbc.support.KeyHolder;
@@ -295,7 +298,7 @@ class PostMapperTest {
         Long third = insertPost(memberId, zoneId, "ACTIVE", LocalDateTime.of(2026, 12, 17, 10, 0));
 
         // when
-        List<Post> result = postMapper.findFeed(zoneId, null, 20);
+        List<Post> result = postMapper.findFeed(zoneId, null, PostSort.LATEST, null, 20);
 
         // then
         assertThat(result).extracting(Post::getPostId).containsExactly(third, second, first);
@@ -310,7 +313,7 @@ class PostMapperTest {
         Long third = insertPost(memberId, zoneId, "ACTIVE", LocalDateTime.of(2026, 12, 17, 10, 0));
 
         // when
-        List<Post> result = postMapper.findFeed(zoneId, third, 20);
+        List<Post> result = postMapper.findFeed(zoneId, null, PostSort.LATEST, third, 20);
 
         // then
         assertThat(result).extracting(Post::getPostId).containsExactly(second, first);
@@ -325,7 +328,7 @@ class PostMapperTest {
         Long third = insertPost(memberId, zoneId, "ACTIVE", LocalDateTime.of(2026, 12, 17, 10, 0));
 
         // when
-        List<Post> result = postMapper.findFeed(zoneId, null, 2);
+        List<Post> result = postMapper.findFeed(zoneId, null, PostSort.LATEST, null, 2);
 
         // then
         assertThat(result).extracting(Post::getPostId).containsExactly(third, second);
@@ -339,7 +342,7 @@ class PostMapperTest {
         Long postId = insertPost(memberId, zoneId, "ACTIVE", createdAt);
 
         // when
-        List<Post> result = postMapper.findFeed(zoneId, null, 20);
+        List<Post> result = postMapper.findFeed(zoneId, null, PostSort.LATEST, null, 20);
 
         // then
         assertThat(result).singleElement().satisfies(post -> {
@@ -360,10 +363,72 @@ class PostMapperTest {
         insertPost(memberId, otherZoneId, "ACTIVE", LocalDateTime.of(2026, 12, 15, 10, 0));
 
         // when
-        List<Post> result = postMapper.findFeed(zoneId, null, 20);
+        List<Post> result = postMapper.findFeed(zoneId, null, PostSort.LATEST, null, 20);
 
         // then
         assertThat(result).isNotNull().isEmpty();
+    }
+
+    @Test
+    @DisplayName("검색어를 전달하면 본문에 검색어가 있는 현재 Zone의 게시글만 반환한다.")
+    void findFeed_withKeyword_returnsMatchingPostsInZone() {
+        // given
+        Long matched = insertPostWithContent(zoneId, "성수 Cafe 추천");
+        insertPostWithContent(zoneId, "산책로 추천");
+        insertPostWithContent(otherZoneId, "망원 cafe 추천");
+
+        // when
+        List<Post> result = postMapper.findFeed(zoneId, "cafe", PostSort.LATEST, null, 20);
+
+        // then
+        assertThat(result).extracting(Post::getPostId).containsExactly(matched);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"50%", "a_b", "\\"})
+    @DisplayName("검색어의 특수 문자는 와일드카드가 아닌 일반 문자로 검색한다.")
+    void findFeed_specialCharacterKeyword_isMatchedLiterally(String keyword) {
+        // given
+        Long matched = insertPostWithContent(zoneId, "본문 " + keyword + " 끝");
+        insertPostWithContent(zoneId, "본문 50 axb 끝");
+
+        // when
+        List<Post> result = postMapper.findFeed(zoneId, keyword, PostSort.LATEST, null, 20);
+
+        // then
+        assertThat(result).extracting(Post::getPostId).containsExactly(matched);
+    }
+
+    @Test
+    @DisplayName("인기순으로 조회하면 좋아요가 많은 순으로, 좋아요 수가 같으면 최신순으로 반환한다.")
+    void findFeed_popular_returnsPostsOrderedByLikeCount() {
+        // given
+        Long liked = insertPostWithContent(zoneId, "본문");
+        Long older = insertPostWithContent(zoneId, "본문");
+        Long newer = insertPostWithContent(zoneId, "본문");
+        insertLike(liked);
+
+        // when
+        List<Post> result = postMapper.findFeed(zoneId, null, PostSort.POPULAR, null, 20);
+
+        // then
+        assertThat(result).extracting(Post::getPostId).containsExactly(liked, newer, older);
+    }
+
+    @Test
+    @DisplayName("인기순에서 커서를 전달하면 post_id가 더 커도 좋아요가 적은 게시글을 반환한다.")
+    void findFeed_popularWithCursor_returnsPostsAfterCursor() {
+        // given
+        Long older = insertPostWithContent(zoneId, "본문");
+        Long liked = insertPostWithContent(zoneId, "본문");
+        Long newer = insertPostWithContent(zoneId, "본문");
+        insertLike(liked);
+
+        // when
+        List<Post> result = postMapper.findFeed(zoneId, null, PostSort.POPULAR, liked, 20);
+
+        // then
+        assertThat(result).extracting(Post::getPostId).containsExactly(newer, older);
     }
 
     // ===================== updateStatus =====================
@@ -490,6 +555,19 @@ class PostMapperTest {
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 writerId, "RESIDENT", zoneId, "게시글 본문", 37.4979, 127.0276, status, createdAt, createdAt
+        );
+    }
+
+    private Long insertPostWithContent(Long zoneId, String content) {
+        Long postId = insertPost(memberId, zoneId, "ACTIVE", LocalDateTime.of(2026, 12, 15, 10, 0));
+        jdbcTemplate.update("UPDATE post SET content = ? WHERE post_id = ?", content, postId);
+        return postId;
+    }
+
+    private void insertLike(Long postId) {
+        jdbcTemplate.update(
+                "INSERT INTO post_like (post_id, member_id, created_at) VALUES (?, ?, ?)",
+                postId, memberId, LocalDateTime.of(2026, 12, 15, 11, 0)
         );
     }
 
