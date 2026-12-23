@@ -5,6 +5,7 @@ import com.momentseoul.momentseoul.auth.service.AuthService;
 import com.momentseoul.momentseoul.comment.controller.dto.response.CommentListResponse;
 import com.momentseoul.momentseoul.comment.service.CommentService;
 import com.momentseoul.momentseoul.post.controller.dto.response.PostAvailabilityResponse;
+import com.momentseoul.momentseoul.post.controller.dto.response.PostDetailResponse;
 import com.momentseoul.momentseoul.post.controller.dto.response.PostFeedItemResponse;
 import com.momentseoul.momentseoul.post.controller.dto.response.PostFeedResponse;
 import com.momentseoul.momentseoul.post.domain.PostSort;
@@ -26,6 +27,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.core.io.FileSystemResource;
@@ -72,10 +74,10 @@ class MockDataScriptTest {
         // then
         Map<String, Integer> postCounts = countActivePostsByZone();
         assertThat(postCounts).hasSize(25)
-                .containsEntry("강남구", 150)
-                .containsEntry("성동구", 150);
+                .containsEntry("강남구", 154)
+                .containsEntry("성동구", 154);
         assertThat(postCounts)
-                .allSatisfy((zoneName, count) -> assertThat(count).isGreaterThanOrEqualTo(30));
+                .allSatisfy((zoneName, count) -> assertThat(count).isGreaterThanOrEqualTo(40));
     }
 
     @Test
@@ -207,18 +209,53 @@ class MockDataScriptTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"강남구", "성동구"})
-    @DisplayName("시연 계정은 24시간 제한 없이 시연 구역에 바로 게시글을 작성할 수 있다.")
-    void checkAvailability_demoAccount_returnsAvailable(String zoneName) throws SQLException {
+    @CsvSource({
+            "demo-gangnam@mock.momentseoul.test, 강남구", "demo-gangnam@mock.momentseoul.test, 성동구",
+            "demo-seongdong@mock.momentseoul.test, 강남구", "demo-seongdong@mock.momentseoul.test, 성동구",
+            "demo-visitor@mock.momentseoul.test, 강남구", "demo-visitor@mock.momentseoul.test, 성동구"
+    })
+    @DisplayName("시연 계정은 시연 구역에서 내가 쓴 글을 볼 수 있고, 24시간 제한 없이 바로 게시글을 작성할 수 있다.")
+    void demoAccount_inDemoZone_hasOwnPostsAndCanWrite(String email, String zoneName) throws SQLException {
         // given
         loadMockData();
+        Long memberId = findMemberId(email);
+        Long zoneId = findZoneId(zoneName);
 
         // when
-        PostAvailabilityResponse response =
-                postService.checkAvailability(findDemoMemberId(), findZoneId(zoneName));
+        PostFeedResponse myPosts = postService.getMyPosts(memberId, zoneId, null, 20);
+        PostAvailabilityResponse availability = postService.checkAvailability(memberId, zoneId);
 
         // then
-        assertThat(response.available()).isTrue();
+        assertThat(myPosts.posts()).isNotEmpty()
+                .allMatch(post -> post.commentCount() > 0 && post.likeCount() > 0);
+        assertThat(availability.available()).isTrue();
+    }
+
+    @Test
+    @DisplayName("Mock 데이터 적재 후 수정된 게시글과 댓글을 조회하면 수정 여부가 true로 반환된다.")
+    void getEditedPostAndComment_afterLoad_returnsEdited() throws SQLException {
+        // given
+        loadMockData();
+        Long editedPostId = jdbcTemplate.queryForObject(
+                "SELECT MIN(post_id) FROM post WHERE updated_at > created_at", Long.class);
+        Long editedCommentId = jdbcTemplate.queryForObject(
+                "SELECT MIN(comment_id) FROM comment WHERE updated_at > created_at AND parent_comment_id IS NULL",
+                Long.class);
+        Long commentedPostId = jdbcTemplate.queryForObject(
+                "SELECT post_id FROM comment WHERE comment_id = ?", Long.class, editedCommentId);
+
+        // when
+        PostDetailResponse post = postService.getPost(
+                findDemoMemberId(), findZoneIdOfPost(editedPostId), "강남구", editedPostId);
+        CommentListResponse comments = commentService.getComments(
+                findDemoMemberId(), findZoneIdOfPost(commentedPostId), commentedPostId);
+
+        // then
+        assertThat(post.edited()).isTrue();
+        assertThat(comments.comments())
+                .filteredOn(comment -> comment.commentId().equals(editedCommentId))
+                .singleElement()
+                .satisfies(comment -> assertThat(comment.edited()).isTrue());
     }
 
     @ParameterizedTest
@@ -249,8 +286,7 @@ class MockDataScriptTest {
         Long rootCommentId = findRootCommentIdWithReply();
         Long postId = jdbcTemplate.queryForObject(
                 "SELECT post_id FROM comment WHERE comment_id = ?", Long.class, rootCommentId);
-        Long zoneId = jdbcTemplate.queryForObject(
-                "SELECT zone_id FROM post WHERE post_id = ?", Long.class, postId);
+        Long zoneId = findZoneIdOfPost(postId);
 
         // when
         CommentListResponse response = commentService.getComments(findDemoMemberId(), zoneId, postId);
@@ -355,6 +391,10 @@ class MockDataScriptTest {
 
     private Long findZoneId(String zoneName) {
         return jdbcTemplate.queryForObject("SELECT zone_id FROM zone WHERE zone_name = ?", Long.class, zoneName);
+    }
+
+    private Long findZoneIdOfPost(Long postId) {
+        return jdbcTemplate.queryForObject("SELECT zone_id FROM post WHERE post_id = ?", Long.class, postId);
     }
 
     private Long findRootCommentIdWithReply() {
