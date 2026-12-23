@@ -127,7 +127,7 @@ class AiControllerTest {
     @DisplayName("질문하면 200 OK와 답변·근거 게시글·남은 횟수를 반환하고 좌표는 포함하지 않는다.")
     void askQuestion_success_returnsAnswer() throws Exception {
         // given
-        String reply = "{\"title\": \"제목\", \"description\": \"설명\", \"postIds\": [1]}";
+        String reply = "{\"intent\": \"NEW\", \"title\": \"제목\", \"description\": \"설명\", \"postIds\": [1]}";
         given(chatModel.call(any(Prompt.class)))
                 .willReturn(new ChatResponse(List.of(new Generation(new AssistantMessage(reply)))));
 
@@ -135,6 +135,7 @@ class AiControllerTest {
         mockMvc.perform(authorized(ask("선릉역 근처 카페 추천해줘")))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.result").value("SUCCESS"))
+                .andExpect(jsonPath("$.data.conversationId").isNotEmpty())
                 .andExpect(jsonPath("$.data.title").value("제목"))
                 .andExpect(jsonPath("$.data.description").value("설명"))
                 .andExpect(jsonPath("$.data.posts.length()").value(1))
@@ -157,6 +158,20 @@ class AiControllerTest {
                 .andExpect(jsonPath("$.data.title").value("질문하신 역은 현재 위치한 동네에 있지 않습니다."))
                 .andExpect(jsonPath("$.data.posts").isEmpty())
                 .andExpect(jsonPath("$.data.remainingCount").value(20));
+    }
+
+    @Test
+    @DisplayName("응답받은 대화 ID를 보내면 200 OK와 같은 대화 ID를 반환한다.")
+    void askQuestion_withConversationId_keepsConversation() throws Exception {
+        // given
+        String body = mockMvc.perform(authorized(ask("성수역 카페 추천해줘")))
+                .andReturn().getResponse().getContentAsString();
+        String conversationId = objectMapper.readTree(body).at("/data/conversationId").asString();
+
+        // when & then
+        mockMvc.perform(authorized(ask("성수역 맛집 추천해줘", conversationId)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.conversationId").value(conversationId));
     }
 
     @Test
@@ -208,7 +223,7 @@ class AiControllerTest {
         // given
         MockHttpServletRequestBuilder request = post("/api/v1/ai/questions")
                 .contentType(MediaType.APPLICATION_JSON)
-                .content(objectMapper.writeValueAsString(new AiQuestionRequest("카페 추천해줘")));
+                .content(objectMapper.writeValueAsString(new AiQuestionRequest("카페 추천해줘", null)));
 
         // when & then
         mockMvc.perform(authorized(request))
@@ -276,11 +291,15 @@ class AiControllerTest {
     }
 
     private MockHttpServletRequestBuilder ask(String question) {
+        return ask(question, null);
+    }
+
+    private MockHttpServletRequestBuilder ask(String question, String conversationId) {
         return post("/api/v1/ai/questions")
                 .header("X-Latitude", "37.4981")
                 .header("X-Longitude", "127.0285")
                 .contentType(MediaType.APPLICATION_JSON)
-                .content(objectMapper.writeValueAsString(new AiQuestionRequest(question)));
+                .content(objectMapper.writeValueAsString(new AiQuestionRequest(question, conversationId)));
     }
 
     private MockHttpServletRequestBuilder authorized(MockHttpServletRequestBuilder request) {

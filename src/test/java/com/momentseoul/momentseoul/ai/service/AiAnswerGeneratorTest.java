@@ -7,6 +7,8 @@ import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 
+import com.momentseoul.momentseoul.ai.domain.AnswerIntent;
+import com.momentseoul.momentseoul.ai.domain.ConversationTurn;
 import com.momentseoul.momentseoul.ai.exception.AiError;
 import com.momentseoul.momentseoul.global.error.CoreException;
 import com.momentseoul.momentseoul.member.domain.ResidentType;
@@ -33,20 +35,20 @@ class AiAnswerGeneratorTest {
     @DisplayName("LLM이 JSON 형식으로 답하면 제목·설명·근거 게시글 ID를 반환한다.")
     void generate_validJson_returnsAnswer() {
         // given
-        givenLlmReply("{\"title\": \"제목\", \"description\": \"설명\", \"postIds\": [3, 1]}");
+        givenLlmReply("{\"intent\": \"NEW\", \"title\": \"제목\", \"description\": \"설명\", \"postIds\": [3, 1]}");
 
         // when
         GeneratedAnswer answer = generate("카페 추천해줘");
 
         // then
-        assertThat(answer).isEqualTo(new GeneratedAnswer("제목", "설명", List.of(3L, 1L)));
+        assertThat(answer).isEqualTo(new GeneratedAnswer(AnswerIntent.NEW, "제목", "설명", List.of(3L, 1L)));
     }
 
     @Test
     @DisplayName("LLM에는 질문·동네·역·게시글 본문만 전달하고 작성 위치 좌표는 전달하지 않는다.")
     void generate_sendsPostsWithoutCoordinates() {
         // given
-        givenLlmReply("{\"title\": \"\", \"description\": \"\", \"postIds\": []}");
+        givenLlmReply("{\"intent\": \"NEW\", \"title\": \"\", \"description\": \"\", \"postIds\": []}");
 
         // when
         generate("{중괄호} \"따옴표\" 카페");
@@ -59,12 +61,33 @@ class AiAnswerGeneratorTest {
                 .doesNotContain("37.5045", "127.049", "latitude", "longitude", "memberId", "nickname");
     }
 
+    @Test
+    @DisplayName("이전 대화가 있으면 이전 질문·답변·근거 게시글 ID를 LLM에 함께 전달한다.")
+    void generate_withHistory_sendsPreviousTurns() {
+        // given
+        givenLlmReply("{\"intent\": \"ALTERNATIVE\", \"title\": \"제목\", \"description\": \"설명\", \"postIds\": [1]}");
+
+        // when
+        GeneratedAnswer answer = generate("싫어 다른 곳",
+                new ConversationTurn("엄마랑 갈 만한 곳", "공원을 추천해요", "산책하기 좋아요", List.of(77L)));
+
+        // then
+        ArgumentCaptor<Prompt> prompt = ArgumentCaptor.forClass(Prompt.class);
+        verify(chatModel).call(prompt.capture());
+        assertThat(prompt.getValue().getUserMessage().getText())
+                .contains("싫어 다른 곳", "엄마랑 갈 만한 곳", "공원을 추천해요", "산책하기 좋아요", "77");
+        assertThat(answer.intent()).isEqualTo(AnswerIntent.ALTERNATIVE);
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {
             "죄송하지만 답변할 수 없습니다.",
-            "{\"title\": \"제목\", \"description\": \"설명\"}",
-            "{\"title\": \"\", \"description\": \"설명\", \"postIds\": [1]}",
-            "{\"title\": \"제목\", \"postIds\": [1]}"
+            "{\"intent\": \"NEW\", \"title\": \"제목\", \"description\": \"설명\"}",
+            "{\"intent\": \"NEW\", \"title\": \"\", \"description\": \"설명\", \"postIds\": [1]}",
+            "{\"intent\": \"NEW\", \"title\": \"제목\", \"postIds\": [1]}",
+            "{\"title\": \"제목\", \"description\": \"설명\", \"postIds\": [1]}",
+            "{\"intent\": \"OTHER\", \"title\": \"제목\", \"description\": \"설명\", \"postIds\": [1]}",
+            "{\"intent\": \"CLARIFY\", \"title\": \"\", \"description\": \"\", \"postIds\": []}"
     })
     @DisplayName("LLM 답변이 약속한 형식이 아니면 ANSWER_UNAVAILABLE 예외가 발생한다.")
     void generate_invalidFormat_throwsException(String reply) {
@@ -92,9 +115,9 @@ class AiAnswerGeneratorTest {
                 .isEqualTo(AiError.ANSWER_UNAVAILABLE);
     }
 
-    private GeneratedAnswer generate(String question) {
+    private GeneratedAnswer generate(String question, ConversationTurn... history) {
         Post post = Post.create(1L, ResidentType.RESIDENT, 1L, "조용한 카페 {발견}", 37.5045, 127.0490);
-        return aiAnswerGenerator.generate(question, "강남구", List.of("선릉역"), List.of(post));
+        return aiAnswerGenerator.generate(question, "강남구", List.of("선릉역"), List.of(post), List.of(history));
     }
 
     private void givenLlmReply(String reply) {
