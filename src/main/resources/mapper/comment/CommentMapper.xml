@@ -3,19 +3,19 @@
 <mapper namespace="com.momentseoul.momentseoul.comment.mapper.CommentMapper">
 
     <insert id="save" useGeneratedKeys="true" keyProperty="commentId">
-        INSERT INTO comment (post_id, member_id, parent_comment_id, content, status, created_at, updated_at)
-        VALUES (#{postId}, #{memberId}, #{parentCommentId}, #{content}, #{status}, #{createdAt}, #{updatedAt})
+        INSERT INTO comment (post_id, member_id, resident_type, parent_comment_id, content, status, created_at, updated_at)
+        VALUES (#{postId}, #{memberId}, #{residentType}, #{parentCommentId}, #{content}, #{status}, #{createdAt}, #{updatedAt})
     </insert>
 
     <select id="findById" resultType="com.momentseoul.momentseoul.comment.domain.Comment">
-        SELECT comment_id, post_id, member_id, parent_comment_id, content, status, created_at, updated_at
+        SELECT comment_id, post_id, member_id, resident_type, parent_comment_id, content, status, created_at, updated_at
         FROM comment
         WHERE status = 'ACTIVE'
         AND comment_id = #{commentId}
     </select>
 
     <select id="findAllByPostId" resultType="com.momentseoul.momentseoul.comment.domain.Comment">
-        SELECT comment_id, post_id, member_id, parent_comment_id, content, status, created_at, updated_at
+        SELECT comment_id, post_id, member_id, resident_type, parent_comment_id, content, status, created_at, updated_at
         FROM comment
         WHERE status = 'ACTIVE'
         AND post_id = #{postId}

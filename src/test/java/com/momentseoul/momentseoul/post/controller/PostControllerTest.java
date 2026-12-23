@@ -1151,8 +1151,8 @@ class PostControllerTest {
         LocalDateTime now = LocalDateTime.now();
         return insertAndReturnKey(
                 """
-                INSERT INTO comment (post_id, member_id, parent_comment_id, content, status, created_at, updated_at)
-                VALUES (?, ?, NULL, ?, ?, ?, ?)
+                INSERT INTO comment (post_id, member_id, resident_type, parent_comment_id, content, status, created_at, updated_at)
+                VALUES (?, ?, 'RESIDENT', NULL, ?, ?, ?, ?)
                 """,
                 postId, memberId, "댓글 본문", "ACTIVE", now, now
         );

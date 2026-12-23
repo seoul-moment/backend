@@ -179,6 +179,22 @@ WHERE m.email LIKE '%@mock.momentseoul.test'
   AND CHAR_LENGTH(TRIM(c.content)) NOT BETWEEN 1 AND 500;
 
 INSERT INTO mock_verification
+SELECT '댓글: resident_type이 등록 동네 기준과 일치', COUNT(*)
+FROM comment c
+         JOIN member m ON m.member_id = c.member_id
+         JOIN post p ON p.post_id = c.post_id
+WHERE m.email LIKE '%@mock.momentseoul.test'
+  AND c.resident_type <> IF(m.zone_id <=> p.zone_id, 'RESIDENT', 'VISITOR');
+
+INSERT INTO mock_verification
+SELECT '댓글: 모든 자치구에 주민과 방문객의 원 댓글이 존재', ABS(COUNT(DISTINCT p.zone_id, c.resident_type) - 50)
+FROM comment c
+         JOIN member m ON m.member_id = c.member_id
+         JOIN post p ON p.post_id = c.post_id
+WHERE m.email LIKE '%@mock.momentseoul.test'
+  AND c.parent_comment_id IS NULL;
+
+INSERT INTO mock_verification
 SELECT '댓글: 대댓글은 같은 게시글의 원 댓글만 참조 (depth 1)', COUNT(*)
 FROM comment reply
          JOIN comment parent ON parent.comment_id = reply.parent_comment_id

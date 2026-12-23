@@ -8,6 +8,7 @@ import com.momentseoul.momentseoul.comment.exception.CommentError;
 import com.momentseoul.momentseoul.comment.mapper.CommentMapper;
 import com.momentseoul.momentseoul.global.error.CoreException;
 import com.momentseoul.momentseoul.member.domain.Member;
+import com.momentseoul.momentseoul.member.domain.ResidentType;
 import com.momentseoul.momentseoul.member.exception.MemberError;
 import com.momentseoul.momentseoul.member.mapper.MemberMapper;
 import com.momentseoul.momentseoul.post.domain.Post;
@@ -88,15 +89,16 @@ public class CommentService {
         // 2. 현재 위치 Zone 검증 → 다른 Zone의 글이면 403
         post.validateReadableIn(zoneId);
 
-        // 3. 회원 조회 → 탈퇴 여부 확인
+        // 3. 회원 조회 → 탈퇴 여부 확인 후 주민/방문객 판정
         Member member = memberMapper.findById(memberId)
                 .orElseThrow(() -> new CoreException(MemberError.NOT_FOUND));
         member.validateActive();
+        ResidentType residentType = member.determineResidentType(zoneId);
 
         // 4. 원 댓글 / 대댓글 생성 (본문 1~500자 검증, 대댓글은 부모 댓글 검증 및 depth 1 고정)
         Comment comment = (parentCommentId == null)
-                ? Comment.create(postId, memberId, content)
-                : Comment.createReply(postId, memberId, content, findParentComment(parentCommentId));
+                ? Comment.create(postId, memberId, residentType, content)
+                : Comment.createReply(postId, memberId, residentType, content, findParentComment(parentCommentId));
 
         // 5. 댓글 저장
         commentMapper.save(comment);

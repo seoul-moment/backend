@@ -6,6 +6,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.momentseoul.momentseoul.comment.exception.CommentError;
 import com.momentseoul.momentseoul.global.error.CoreException;
+import com.momentseoul.momentseoul.member.domain.ResidentType;
 import java.time.LocalDateTime;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -32,12 +33,13 @@ class CommentTest {
         String content = "여기 붕어빵 맛있어요";
 
         // when
-        Comment comment = Comment.create(POST_ID, WRITER_ID, content);
+        Comment comment = Comment.create(POST_ID, WRITER_ID, ResidentType.RESIDENT, content);
 
         // then
         assertThat(comment.getCommentId()).isNull();
         assertThat(comment.getPostId()).isEqualTo(POST_ID);
         assertThat(comment.getMemberId()).isEqualTo(WRITER_ID);
+        assertThat(comment.getResidentType()).isEqualTo(ResidentType.RESIDENT);
         assertThat(comment.getParentCommentId()).isNull();
         assertThat(comment.getContent()).isEqualTo(content);
         assertThat(comment.getStatus()).isEqualTo(CommentStatus.ACTIVE);
@@ -55,7 +57,7 @@ class CommentTest {
         String content = "a";
 
         // when
-        Comment comment = Comment.create(POST_ID, WRITER_ID, content);
+        Comment comment = Comment.create(POST_ID, WRITER_ID, ResidentType.RESIDENT, content);
 
         // then
         assertThat(comment.getContent()).isEqualTo(content);
@@ -68,7 +70,7 @@ class CommentTest {
         String content = "가".repeat(500);
 
         // when
-        Comment comment = Comment.create(POST_ID, WRITER_ID, content);
+        Comment comment = Comment.create(POST_ID, WRITER_ID, ResidentType.RESIDENT, content);
 
         // then
         assertThat(comment.getContent()).hasSize(500);
@@ -81,7 +83,7 @@ class CommentTest {
         String content = "😀".repeat(500);
 
         // when
-        Comment comment = Comment.create(POST_ID, WRITER_ID, content);
+        Comment comment = Comment.create(POST_ID, WRITER_ID, ResidentType.RESIDENT, content);
 
         // then
         assertThat(comment.getContent().codePointCount(0, comment.getContent().length())).isEqualTo(500);
@@ -93,7 +95,7 @@ class CommentTest {
     @DisplayName("본문이 null이거나 비어 있거나 공백만으로 이루어져 있으면 INVALID_CONTENT 예외가 발생한다.")
     void create_nullOrBlankContent_throwsInvalidContent(String invalidContent) {
         // given & when & then
-        assertThatThrownBy(() -> Comment.create(POST_ID, WRITER_ID, invalidContent))
+        assertThatThrownBy(() -> Comment.create(POST_ID, WRITER_ID, ResidentType.RESIDENT, invalidContent))
                 .isInstanceOf(CoreException.class)
                 .extracting(e -> ((CoreException) e).getErrorCode())
                 .isEqualTo(CommentError.INVALID_CONTENT);
@@ -106,7 +108,7 @@ class CommentTest {
         String tooLongContent = "가".repeat(501);
 
         // when & then
-        assertThatThrownBy(() -> Comment.create(POST_ID, WRITER_ID, tooLongContent))
+        assertThatThrownBy(() -> Comment.create(POST_ID, WRITER_ID, ResidentType.RESIDENT, tooLongContent))
                 .isInstanceOf(CoreException.class)
                 .extracting(e -> ((CoreException) e).getErrorCode())
                 .isEqualTo(CommentError.INVALID_CONTENT);
@@ -116,7 +118,7 @@ class CommentTest {
     @DisplayName("게시글 ID 없이 댓글을 생성하면 NullPointerException이 발생한다.")
     void create_nullPostId_throwsNullPointerException() {
         // given & when & then
-        assertThatThrownBy(() -> Comment.create(null, WRITER_ID, "본문"))
+        assertThatThrownBy(() -> Comment.create(null, WRITER_ID, ResidentType.RESIDENT, "본문"))
                 .isInstanceOf(NullPointerException.class);
     }
 
@@ -124,11 +126,33 @@ class CommentTest {
     @DisplayName("작성자 ID 없이 댓글을 생성하면 NullPointerException이 발생한다.")
     void create_nullMemberId_throwsNullPointerException() {
         // given & when & then
-        assertThatThrownBy(() -> Comment.create(POST_ID, null, "본문"))
+        assertThatThrownBy(() -> Comment.create(POST_ID, null, ResidentType.RESIDENT, "본문"))
+                .isInstanceOf(NullPointerException.class);
+    }
+
+    @Test
+    @DisplayName("주민/방문객 구분 없이 댓글을 생성하면 NullPointerException이 발생한다.")
+    void create_nullResidentType_throwsNullPointerException() {
+        // given & when & then
+        assertThatThrownBy(() -> Comment.create(POST_ID, WRITER_ID, null, "본문"))
                 .isInstanceOf(NullPointerException.class);
     }
 
     // ===== 대댓글 생성 =====
+
+    @Test
+    @DisplayName("주민의 댓글에 방문객이 대댓글을 작성하면 대댓글 작성자 기준인 VISITOR로 저장된다.")
+    void createReply_visitorToResidentComment_usesReplyWriterResidentType() {
+        // given
+        Comment root = createPersistedRootComment(ROOT_COMMENT_ID);
+
+        // when
+        Comment reply = Comment.createReply(POST_ID, OTHER_MEMBER_ID, ResidentType.VISITOR, "저도 가봤어요", root);
+
+        // then
+        assertThat(root.getResidentType()).isEqualTo(ResidentType.RESIDENT);
+        assertThat(reply.getResidentType()).isEqualTo(ResidentType.VISITOR);
+    }
 
     @Test
     @DisplayName("원 댓글에 대댓글을 작성하면 부모 댓글 ID가 원 댓글 ID로 저장된다.")
@@ -137,7 +161,7 @@ class CommentTest {
         Comment root = createPersistedRootComment(ROOT_COMMENT_ID);
 
         // when
-        Comment reply = Comment.createReply(POST_ID, OTHER_MEMBER_ID, "저도 가봤어요", root);
+        Comment reply = Comment.createReply(POST_ID, OTHER_MEMBER_ID, ResidentType.RESIDENT, "저도 가봤어요", root);
 
         // then
         assertThat(reply.getParentCommentId()).isEqualTo(ROOT_COMMENT_ID);
@@ -156,7 +180,7 @@ class CommentTest {
         Comment reply = createPersistedReply(REPLY_COMMENT_ID, root);
 
         // when
-        Comment replyToReply = Comment.createReply(POST_ID, WRITER_ID, "@닉네임 감사합니다", reply);
+        Comment replyToReply = Comment.createReply(POST_ID, WRITER_ID, ResidentType.RESIDENT, "@닉네임 감사합니다", reply);
 
         // then
         assertThat(replyToReply.getParentCommentId()).isEqualTo(ROOT_COMMENT_ID);
@@ -170,7 +194,7 @@ class CommentTest {
         Comment root = createPersistedRootComment(ROOT_COMMENT_ID);
 
         // when & then
-        assertThatThrownBy(() -> Comment.createReply(OTHER_POST_ID, OTHER_MEMBER_ID, "답글", root))
+        assertThatThrownBy(() -> Comment.createReply(OTHER_POST_ID, OTHER_MEMBER_ID, ResidentType.RESIDENT, "답글", root))
                 .isInstanceOf(CoreException.class)
                 .extracting(e -> ((CoreException) e).getErrorCode())
                 .isEqualTo(CommentError.INVALID_PARENT_COMMENT);
@@ -183,7 +207,7 @@ class CommentTest {
         Comment deletedRoot = createDeletedRootComment(ROOT_COMMENT_ID);
 
         // when & then
-        assertThatThrownBy(() -> Comment.createReply(POST_ID, OTHER_MEMBER_ID, "답글", deletedRoot))
+        assertThatThrownBy(() -> Comment.createReply(POST_ID, OTHER_MEMBER_ID, ResidentType.RESIDENT, "답글", deletedRoot))
                 .isInstanceOf(CoreException.class)
                 .extracting(e -> ((CoreException) e).getErrorCode())
                 .isEqualTo(CommentError.NOT_FOUND);
@@ -197,7 +221,7 @@ class CommentTest {
         String tooLongContent = "가".repeat(501);
 
         // when & then
-        assertThatThrownBy(() -> Comment.createReply(POST_ID, OTHER_MEMBER_ID, tooLongContent, root))
+        assertThatThrownBy(() -> Comment.createReply(POST_ID, OTHER_MEMBER_ID, ResidentType.RESIDENT, tooLongContent, root))
                 .isInstanceOf(CoreException.class)
                 .extracting(e -> ((CoreException) e).getErrorCode())
                 .isEqualTo(CommentError.INVALID_CONTENT);
@@ -207,7 +231,7 @@ class CommentTest {
     @DisplayName("부모 댓글 없이 대댓글을 생성하면 NullPointerException이 발생한다.")
     void createReply_nullParent_throwsNullPointerException() {
         // given & when & then
-        assertThatThrownBy(() -> Comment.createReply(POST_ID, OTHER_MEMBER_ID, "답글", null))
+        assertThatThrownBy(() -> Comment.createReply(POST_ID, OTHER_MEMBER_ID, ResidentType.RESIDENT, "답글", null))
                 .isInstanceOf(NullPointerException.class);
     }
 
@@ -234,6 +258,19 @@ class CommentTest {
     }
 
     // ===== 수정 =====
+
+    @Test
+    @DisplayName("댓글을 수정해도 작성 시점의 주민/방문객 구분은 유지된다.")
+    void update_owner_keepsResidentType() {
+        // given
+        Comment comment = createPersistedRootComment(ROOT_COMMENT_ID);
+
+        // when
+        comment.update(WRITER_ID, "수정된 댓글");
+
+        // then
+        assertThat(comment.getResidentType()).isEqualTo(ResidentType.RESIDENT);
+    }
 
     @Test
     @DisplayName("작성자가 규칙에 맞는 본문으로 수정하면 본문과 수정 일시가 갱신된다.")
@@ -373,13 +410,13 @@ class CommentTest {
     }
 
     private Comment createPersistedRootComment(Long commentId) {
-        Comment comment = Comment.create(POST_ID, WRITER_ID, "원래 댓글");
+        Comment comment = Comment.create(POST_ID, WRITER_ID, ResidentType.RESIDENT, "원래 댓글");
         ReflectionTestUtils.setField(comment, "commentId", commentId);
         return comment;
     }
 
     private Comment createPersistedReply(Long commentId, Comment parent) {
-        Comment reply = Comment.createReply(POST_ID, OTHER_MEMBER_ID, "원래 대댓글", parent);
+        Comment reply = Comment.createReply(POST_ID, OTHER_MEMBER_ID, ResidentType.RESIDENT, "원래 대댓글", parent);
         ReflectionTestUtils.setField(reply, "commentId", commentId);
         return reply;
     }

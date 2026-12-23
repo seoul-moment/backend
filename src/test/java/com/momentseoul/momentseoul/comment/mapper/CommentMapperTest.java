@@ -2,6 +2,7 @@ package com.momentseoul.momentseoul.comment.mapper;
 
 import com.momentseoul.momentseoul.comment.domain.Comment;
 import com.momentseoul.momentseoul.comment.domain.CommentStatus;
+import com.momentseoul.momentseoul.member.domain.ResidentType;
 import com.momentseoul.momentseoul.support.RepositoryTest;
 import lombok.RequiredArgsConstructor;
 import org.junit.jupiter.api.BeforeEach;
@@ -47,7 +48,7 @@ class CommentMapperTest {
     @DisplayName("원 댓글을 저장하면 생성된 댓글 ID가 채워지고 부모 댓글 없이 ACTIVE 상태로 저장된다.")
     void save_rootComment_persistsWithGeneratedId() {
         // given
-        Comment comment = Comment.create(postId, memberId, "여기 붕어빵 맛있어요");
+        Comment comment = Comment.create(postId, memberId, ResidentType.VISITOR, "여기 붕어빵 맛있어요");
 
         // when
         commentMapper.save(comment);
@@ -55,10 +56,11 @@ class CommentMapperTest {
         // then
         assertThat(comment.getCommentId()).isNotNull();
         Map<String, Object> row = jdbcTemplate.queryForMap(
-                "SELECT post_id, member_id, parent_comment_id, content, status FROM comment WHERE comment_id = ?",
+                "SELECT post_id, member_id, resident_type, parent_comment_id, content, status FROM comment WHERE comment_id = ?",
                 comment.getCommentId());
         assertThat(row.get("post_id")).isEqualTo(postId);
         assertThat(row.get("member_id")).isEqualTo(memberId);
+        assertThat(row.get("resident_type")).isEqualTo("VISITOR");
         assertThat(row.get("parent_comment_id")).isNull();
         assertThat(row.get("content")).isEqualTo("여기 붕어빵 맛있어요");
         assertThat(row.get("status")).isEqualTo("ACTIVE");
@@ -70,7 +72,7 @@ class CommentMapperTest {
         // given
         Long parentId = insertComment(postId, null, "ACTIVE");
         Comment parent = commentMapper.findById(parentId).orElseThrow();
-        Comment reply = Comment.createReply(postId, memberId, "저도 가봤어요", parent);
+        Comment reply = Comment.createReply(postId, memberId, ResidentType.VISITOR, "저도 가봤어요", parent);
 
         // when
         commentMapper.save(reply);
@@ -79,6 +81,23 @@ class CommentMapperTest {
         Long savedParentId = jdbcTemplate.queryForObject(
                 "SELECT parent_comment_id FROM comment WHERE comment_id = ?", Long.class, reply.getCommentId());
         assertThat(savedParentId).isEqualTo(parentId);
+    }
+
+    // ===================== findAllByPostId: 주민/방문객 구분 =====================
+
+    @Test
+    @DisplayName("게시글의 댓글 목록을 조회하면 저장된 주민/방문객 구분을 함께 반환한다.")
+    void findAllByPostId_returnsResidentType() {
+        // given
+        commentMapper.save(Comment.create(postId, memberId, ResidentType.RESIDENT, "주민 댓글"));
+        commentMapper.save(Comment.create(postId, memberId, ResidentType.VISITOR, "방문객 댓글"));
+
+        // when
+        List<Comment> comments = commentMapper.findAllByPostId(postId);
+
+        // then
+        assertThat(comments).extracting(Comment::getResidentType)
+                .containsExactlyInAnyOrder(ResidentType.RESIDENT, ResidentType.VISITOR);
     }
 
     // ===================== findById =====================
@@ -99,6 +118,7 @@ class CommentMapperTest {
         assertThat(comment.getCommentId()).isEqualTo(replyId);
         assertThat(comment.getPostId()).isEqualTo(postId);
         assertThat(comment.getMemberId()).isEqualTo(memberId);
+        assertThat(comment.getResidentType()).isEqualTo(ResidentType.RESIDENT);
         assertThat(comment.getParentCommentId()).isEqualTo(parentId);
         assertThat(comment.getContent()).isEqualTo("댓글 본문");
         assertThat(comment.getStatus()).isEqualTo(CommentStatus.ACTIVE);
@@ -496,8 +516,8 @@ class CommentMapperTest {
     private Long insertComment(Long postId, Long parentCommentId, String status, LocalDateTime createdAt) {
         return insertAndReturnKey(
                 """
-                INSERT INTO comment (post_id, member_id, parent_comment_id, content, status, created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO comment (post_id, member_id, resident_type, parent_comment_id, content, status, created_at, updated_at)
+                VALUES (?, ?, 'RESIDENT', ?, ?, ?, ?, ?)
                 """,
                 postId, memberId, parentCommentId, "댓글 본문", status, createdAt, createdAt
         );
