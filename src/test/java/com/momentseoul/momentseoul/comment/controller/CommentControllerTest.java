@@ -102,6 +102,24 @@ class CommentControllerTest {
     }
 
     @Test
+    @DisplayName("원 댓글과 대댓글에 작성 시점의 주민/방문객 구분을 residentType으로 반환한다.")
+    void getComments_rootAndReply_returnsResidentType() throws Exception {
+        // given
+        Long rootId = insertComment(postId, null, "ACTIVE");
+        Long replyId = insertComment(postId, rootId, "ACTIVE");
+        jdbcTemplate.update("UPDATE comment SET resident_type = 'VISITOR' WHERE comment_id = ?", replyId);
+
+        // when & then
+        mockMvc.perform(get("/api/v1/posts/{postId}/comments", postId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
+                        .header("X-Latitude", GANGNAM_LAT)
+                        .header("X-Longitude", GANGNAM_LNG))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.comments[0].residentType").value("RESIDENT"))
+                .andExpect(jsonPath("$.data.comments[0].replies[0].residentType").value("VISITOR"));
+    }
+
+    @Test
     @DisplayName("작성 일시를 ISO-8601 KST(+09:00) 형식으로 반환한다.")
     void getComments_createdAt_returnsKstOffset() throws Exception {
         // given
@@ -828,8 +846,8 @@ class CommentControllerTest {
     ) {
         return insertAndReturnKey(
                 """
-                INSERT INTO comment (post_id, member_id, parent_comment_id, content, status, created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO comment (post_id, member_id, resident_type, parent_comment_id, content, status, created_at, updated_at)
+                VALUES (?, ?, 'RESIDENT', ?, ?, ?, ?, ?)
                 """,
                 targetPostId, writerId, parentCommentId, "댓글 본문", status, createdAt, updatedAt
         );

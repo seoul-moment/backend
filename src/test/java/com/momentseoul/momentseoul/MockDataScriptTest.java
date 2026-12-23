@@ -153,8 +153,8 @@ class MockDataScriptTest {
         Long postId = jdbcTemplate.queryForObject(
                 "SELECT post_id FROM comment WHERE comment_id = ?", Long.class, rootCommentId);
         jdbcTemplate.update("""
-                INSERT INTO comment (post_id, member_id, parent_comment_id, content, status, created_at, updated_at)
-                VALUES (?, ?, ?, '일반 회원의 대댓글', 'ACTIVE', ?, ?)
+                INSERT INTO comment (post_id, member_id, resident_type, parent_comment_id, content, status, created_at, updated_at)
+                VALUES (?, ?, 'VISITOR', ?, '일반 회원의 대댓글', 'ACTIVE', ?, ?)
                 """, postId, memberId, rootCommentId, NOW, NOW);
         jdbcTemplate.update(
                 "INSERT INTO post_like (post_id, member_id, created_at) VALUES (?, ?, ?)", postId, memberId, NOW);
@@ -262,6 +262,23 @@ class MockDataScriptTest {
                 .satisfies(comment -> assertThat(comment.replies())
                         .isNotEmpty()
                         .allMatch(reply -> reply.parentCommentId().equals(rootCommentId)));
+    }
+
+    @Test
+    @DisplayName("Mock 데이터를 적재하면 모든 자치구에서 원 댓글의 절반 이상을 주민이 작성한다.")
+    void loadMockData_residentsWriteAtLeastHalfOfRootCommentsInAllZones() throws SQLException {
+        // when
+        loadMockData();
+
+        // then
+        List<Double> residentRatios = jdbcTemplate.queryForList("""
+                SELECT AVG(c.resident_type = 'RESIDENT')
+                FROM comment c
+                JOIN post p ON p.post_id = c.post_id
+                WHERE c.parent_comment_id IS NULL
+                GROUP BY p.zone_id
+                """, Double.class);
+        assertThat(residentRatios).hasSize(25).allMatch(ratio -> ratio >= 0.5 && ratio < 0.8);
     }
 
     private void loadMockData() throws SQLException {

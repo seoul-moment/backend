@@ -5,6 +5,7 @@ import com.momentseoul.momentseoul.comment.controller.dto.response.CommentReplyR
 import com.momentseoul.momentseoul.comment.controller.dto.response.CommentResponse;
 import com.momentseoul.momentseoul.comment.exception.CommentError;
 import com.momentseoul.momentseoul.global.error.CoreException;
+import com.momentseoul.momentseoul.member.domain.ResidentType;
 import com.momentseoul.momentseoul.member.exception.MemberError;
 import com.momentseoul.momentseoul.post.exception.PostError;
 import com.momentseoul.momentseoul.support.FixedClockTestConfiguration;
@@ -681,11 +682,108 @@ class CommentServiceTest {
                 .isEqualTo(PostError.NOT_FOUND);
     }
 
+    // ===================== 주민/방문객 구분 =====================
+
+    @Test
+    @DisplayName("등록 동네가 현재 위치 Zone과 같은 회원이 댓글을 작성하면 RESIDENT로 저장된다.")
+    void createComment_registeredZoneMatches_savesResident() {
+        // when
+        Long commentId = commentService.createComment(memberId, zoneId, postId, null, "주민 댓글");
+
+        // then
+        assertThat(findComment(commentId).get("resident_type")).isEqualTo("RESIDENT");
+    }
+
+    @Test
+    @DisplayName("등록 동네가 현재 위치 Zone과 다른 회원이 댓글을 작성하면 VISITOR로 저장된다.")
+    void createComment_registeredZoneDiffers_savesVisitor() {
+        // given
+        Long visitorId = insertMember("visitor", "ACTIVE");
+        updateMemberZone(visitorId, otherZoneId);
+
+        // when
+        Long commentId = commentService.createComment(visitorId, zoneId, postId, null, "방문객 댓글");
+
+        // then
+        assertThat(findComment(commentId).get("resident_type")).isEqualTo("VISITOR");
+    }
+
+    @Test
+    @DisplayName("서울 비거주 회원이 주민의 댓글에 대댓글을 작성하면 VISITOR로 저장된다.")
+    void createComment_replyByNonSeoulMember_savesVisitor() {
+        // given
+        Long rootId = insertComment(postId, null, "ACTIVE");
+        Long visitorId = insertMember("visitor", "ACTIVE");
+        updateMemberZone(visitorId, null);
+
+        // when
+        Long replyId = commentService.createComment(visitorId, zoneId, postId, rootId, "방문객 대댓글");
+
+        // then
+        assertThat(findComment(replyId).get("resident_type")).isEqualTo("VISITOR");
+    }
+
+    @Test
+    @DisplayName("작성자가 등록 동네를 바꾼 뒤 댓글을 조회해도 작성 당시의 주민/방문객 구분을 반환한다.")
+    void getComments_authorZoneChanged_returnsResidentTypeAtCreation() {
+        // given
+        Long visitorId = insertMember("visitor", "ACTIVE");
+        updateMemberZone(visitorId, null);
+        Long rootId = commentService.createComment(memberId, zoneId, postId, null, "주민 댓글");
+        commentService.createComment(visitorId, zoneId, postId, rootId, "방문객 대댓글");
+        updateMemberZone(memberId, otherZoneId);
+        updateMemberZone(visitorId, zoneId);
+
+        // when
+        CommentResponse root = commentService.getComments(memberId, zoneId, postId).comments().getFirst();
+
+        // then
+        assertThat(root.residentType()).isEqualTo(ResidentType.RESIDENT);
+        assertThat(root.replies()).extracting(CommentReplyResponse::residentType)
+                .containsExactly(ResidentType.VISITOR);
+    }
+
+    @Test
+    @DisplayName("작성자가 등록 동네를 바꾼 뒤 댓글을 수정해도 작성 당시의 주민/방문객 구분이 유지된다.")
+    void updateComment_authorZoneChanged_keepsResidentType() {
+        // given
+        Long visitorId = insertMember("visitor", "ACTIVE");
+        updateMemberZone(visitorId, null);
+        Long commentId = commentService.createComment(visitorId, zoneId, postId, null, "방문객 댓글");
+        updateMemberZone(visitorId, zoneId);
+
+        // when
+        commentService.updateComment(visitorId, zoneId, commentId, "수정된 댓글");
+
+        // then
+        assertThat(findComment(commentId).get("resident_type")).isEqualTo("VISITOR");
+    }
+
+    @Test
+    @DisplayName("작성자가 탈퇴한 뒤 댓글을 조회해도 작성 당시의 주민/방문객 구분을 반환한다.")
+    void getComments_withdrawnAuthor_returnsResidentTypeAtCreation() {
+        // given
+        Long writerId = insertMember("writer", "ACTIVE");
+        commentService.createComment(writerId, zoneId, postId, null, "주민 댓글");
+        jdbcTemplate.update("UPDATE member SET status = 'INACTIVE' WHERE member_id = ?", writerId);
+
+        // when
+        CommentResponse comment = commentService.getComments(memberId, zoneId, postId).comments().getFirst();
+
+        // then
+        assertThat(comment.authorNickname()).isEqualTo("탈퇴한 회원");
+        assertThat(comment.residentType()).isEqualTo(ResidentType.RESIDENT);
+    }
+
     // ===================== 테스트 데이터 헬퍼 =====================
+
+    private void updateMemberZone(Long targetMemberId, Long newZoneId) {
+        jdbcTemplate.update("UPDATE member SET zone_id = ? WHERE member_id = ?", newZoneId, targetMemberId);
+    }
 
     private Map<String, Object> findComment(Long commentId) {
         return jdbcTemplate.queryForMap(
-                "SELECT post_id, member_id, parent_comment_id, content, status, created_at, updated_at FROM comment WHERE comment_id = ?",
+                "SELECT post_id, member_id, resident_type, parent_comment_id, content, status, created_at, updated_at FROM comment WHERE comment_id = ?",
                 commentId);
     }
 
@@ -743,8 +841,8 @@ class CommentServiceTest {
     ) {
         return insertAndReturnKey(
                 """
-                INSERT INTO comment (post_id, member_id, parent_comment_id, content, status, created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO comment (post_id, member_id, resident_type, parent_comment_id, content, status, created_at, updated_at)
+                VALUES (?, ?, 'RESIDENT', ?, ?, ?, ?, ?)
                 """,
                 targetPostId, writerId, parentCommentId, "댓글 본문", status, createdAt, updatedAt
         );
