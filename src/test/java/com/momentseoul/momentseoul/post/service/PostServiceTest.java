@@ -1196,8 +1196,8 @@ class PostServiceTest {
     private Long insertComment(Long postId, Long parentCommentId) {
         return insertAndReturnKey(
                 """
-                INSERT INTO comment (post_id, member_id, parent_comment_id, content, status, created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO comment (post_id, member_id, resident_type, parent_comment_id, content, status, created_at, updated_at)
+                VALUES (?, ?, 'RESIDENT', ?, ?, ?, ?, ?)
                 """,
                 postId, memberId, parentCommentId, "댓글 본문", "ACTIVE", NOW, NOW
         );

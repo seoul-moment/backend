@@ -1,7 +1,7 @@
--- Mock 게시글 990건 생성 (강남구·성동구 각 150건, 그 외 23개 자치구 각 30건)
+-- Mock 게시글 1,228건 생성 (강남구·성동구 각 150건, 그 외 23개 자치구 각 40건, 시연 계정 8건)
 -- 01-member.sql, 02-post-place.sql, 02-post-template.sql과 같은 세션에서 실행한다.
 
-DROP TEMPORARY TABLE IF EXISTS mock_persona_hub, mock_post_plan, mock_post_place, mock_post;
+DROP TEMPORARY TABLE IF EXISTS mock_persona_hub, mock_post_plan, mock_place_slot, mock_post_place, mock_post;
 
 -- ===================== 1. 작성자·작성 일시 배정 =====================
 
@@ -91,19 +91,57 @@ SELECT member_id,
        @mock_now - INTERVAL seconds_ago SECOND AS created_at,
     ROW_NUMBER() OVER (PARTITION BY zone_id ORDER BY member_id, seconds_ago DESC) AS post_no
 FROM picked
-WHERE pick_no <= IF(zone_name IN ('강남구', '성동구'), 150, 30);
+WHERE pick_no <= IF(zone_name IN ('강남구', '성동구'), 150, 40);
 
 -- ===================== 2. 장소 배정 =====================
 
--- 회원 순서로 번호를 매긴 게시글에 Zone의 장소를 돌아가며 배정한다.
--- 한 회원의 글(최대 7건)은 Zone의 장소 수(10곳 이상)보다 적으므로, 같은 장소는 항상 서로 다른 회원이 언급한다.
-CREATE TEMPORARY TABLE mock_post_place AS
-WITH numbered_place AS (
+-- 모든 장소를 3번(강남구·성동구는 4번)씩 언급하고, 남는 글은 대표 장소 1~4위에 약 4:3:2:1로 나누어 순위를 만든다.
+-- 같은 장소는 Zone의 게시글 번호에 고르게 퍼뜨린다. 번호는 회원 순서이므로 언급이 여러 회원에게 나뉜다.
+CREATE TEMPORARY TABLE mock_place_slot AS
+WITH RECURSIVE seq AS (
+    SELECT 1 AS n
+    UNION ALL
+    SELECT n + 1 FROM seq WHERE n < 40
+),
+zone_post AS (
+    SELECT zone_name, COUNT(*) AS post_count
+    FROM mock_post_plan
+    GROUP BY zone_name
+),
+ranked_place AS (
     SELECT p.*,
-           ROW_NUMBER() OVER (PARTITION BY p.zone_name ORDER BY SHA2(CONCAT('place-', p.place_name), 256)) AS place_no,
-           COUNT(*) OVER (PARTITION BY p.zone_name) AS place_count
+           r.popularity_rank,
+           IF(p.zone_name IN ('강남구', '성동구'), 4, 3) AS base_count,
+           zp.post_count - IF(p.zone_name IN ('강남구', '성동구'), 4, 3)
+               * COUNT(*) OVER (PARTITION BY p.zone_name) AS extra_count
     FROM mock_place p
+    JOIN zone_post zp ON zp.zone_name = p.zone_name
+    LEFT JOIN mock_popular_place r ON r.place_name = p.place_name
+),
+place_quota AS (
+    SELECT rp.*,
+           base_count + CASE
+               WHEN popularity_rank IS NULL THEN 0
+               WHEN popularity_rank = 1
+                   THEN extra_count - extra_count * 3 DIV 10 - extra_count * 2 DIV 10 - extra_count DIV 10
+               ELSE extra_count * (5 - popularity_rank) DIV 10
+           END AS mention_count
+    FROM ranked_place rp
 )
+SELECT q.zone_name,
+       q.category,
+       q.place_name,
+       q.highlight,
+       q.latitude,
+       q.longitude,
+       ROW_NUMBER() OVER (
+           PARTITION BY q.zone_name
+           ORDER BY (s.n - 0.5) / q.mention_count, SHA2(CONCAT('place-', q.place_name), 256)
+       ) AS slot_no
+FROM place_quota q
+JOIN seq s ON s.n <= q.mention_count;
+
+CREATE TEMPORARY TABLE mock_post_place AS
 SELECT pp.*,
        np.category,
        np.place_name,
@@ -115,8 +153,7 @@ SELECT pp.*,
            ORDER BY SHA2(CONCAT('sentence-', np.place_name, pp.post_no), 256)
        ) - 1 + CRC32(CONCAT(pp.zone_name, pp.persona, np.category)) MOD 24 AS sentence_no
 FROM mock_post_plan pp
-         JOIN numbered_place np ON np.zone_name = pp.zone_name
-    AND np.place_no = (pp.post_no - 1) MOD np.place_count + 1;
+         JOIN mock_place_slot np ON np.zone_name = pp.zone_name AND np.slot_no = pp.post_no;
 
 -- ===================== 3. 본문·작성 위치 배정 =====================
 
@@ -162,10 +199,59 @@ SELECT CAST(NULL AS SIGNED) AS post_id,
        content,
        IF(inside_zone, moved_latitude, latitude) AS latitude,
        IF(inside_zone, moved_longitude, longitude) AS longitude,
-       created_at
+       created_at,
+       FALSE AS is_demo
 FROM judged;
 
--- ===================== 4. 저장 =====================
+-- ===================== 4. 시연 계정의 게시글 =====================
+
+-- 내가 쓴 글과 내 댓글 화면을 시연할 수 있도록 강남구와 성동구에 모두 글을 둔다.
+-- 시연 중 바로 글을 쓸 수 있도록 2~5일 전 글만 만든다. (24시간 작성 제한)
+INSERT INTO mock_post (member_id, zone_id, zone_name, resident_type, persona, category, place_name,
+                       content, latitude, longitude, created_at, is_demo)
+SELECT m.member_id,
+       z.zone_id,
+       z.zone_name,
+       IF(m.zone_id <=> z.zone_id, 'RESIDENT', 'VISITOR'),
+       d.persona,
+       p.category,
+       p.place_name,
+       d.content,
+       p.latitude,
+       p.longitude,
+       TIMESTAMP(DATE(@mock_now) - INTERVAL d.days_ago DAY, d.written_at),
+       TRUE
+FROM (
+    SELECT 'demo-gangnam@mock.momentseoul.test' AS email, '별마당도서관' AS place_name, 'WORKER' AS persona,
+           2 AS days_ago, '19:20:00' AS written_at,
+           '저녁에 별마당도서관 들렀어요. 대형 서가 앞에서 사진 한 장 남기고 책도 조금 읽다 왔습니다. 동네에 이런 곳이 있어서 좋네요.' AS content
+    UNION ALL
+    SELECT 'demo-gangnam@mock.momentseoul.test', '도산공원', 'WORKER', 5, '12:30:00',
+           '점심 먹고 도산공원 산책길 한 바퀴 걸었어요. 잠깐 걸었을 뿐인데 머리가 맑아지네요.'
+    UNION ALL
+    SELECT 'demo-gangnam@mock.momentseoul.test', '서울숲', 'WORKER', 3, '14:10:00',
+           '친구 만나러 성수 온 김에 서울숲까지 걸어왔어요. 겨울 공원도 차분하고 좋네요. 근처에 들를 만한 곳 있으면 추천해 주세요!'
+    UNION ALL
+    SELECT 'demo-seongdong@mock.momentseoul.test', '서울숲', 'PET', 2, '09:40:00',
+           '아침 공기 마시러 서울숲 한 바퀴 돌고 왔습니다. 이웃분들 산책하는 모습 보니 저까지 부지런해진 기분이에요.'
+    UNION ALL
+    SELECT 'demo-seongdong@mock.momentseoul.test', '뚝도시장', 'PET', 5, '18:15:00',
+           '저녁거리 사러 뚝도시장 다녀왔어요. 천천히 구경하다 보니 양손이 무거워졌네요 ㅎㅎ'
+    UNION ALL
+    SELECT 'demo-seongdong@mock.momentseoul.test', '신사동 가로수길', 'PET', 4, '16:30:00',
+           '오랜만에 신사동 가로수길 걸었어요. 편집숍 구경하다 보니 시간 가는 줄 몰랐습니다.'
+    UNION ALL
+    SELECT 'demo-visitor@mock.momentseoul.test', '봉은사', 'FAMILY', 3, '11:20:00',
+           '서울 나들이로 봉은사에 다녀왔어요. 도심 한가운데에서 이런 풍경을 볼 수 있다니 신기하네요.'
+    UNION ALL
+    SELECT 'demo-visitor@mock.momentseoul.test', '연무장길 팝업거리', 'FAMILY', 2, '15:00:00',
+           '성수 처음 와 봤는데 연무장길 팝업거리 구경하는 재미가 있네요. 다음에는 가족들이랑 같이 오려고요.'
+) d
+JOIN member m ON m.email = d.email
+JOIN mock_place p ON p.place_name = d.place_name
+JOIN zone z ON z.zone_name = p.zone_name;
+
+-- ===================== 5. 저장 =====================
 
 -- 피드는 post_id 내림차순이 최신순이므로 작성 일시 순서대로 저장한다.
 INSERT INTO post (member_id, resident_type, zone_id, content, latitude, longitude,
@@ -181,3 +267,12 @@ UPDATE mock_post mp
     AND p.zone_id = mp.zone_id
     AND p.created_at = mp.created_at
     SET mp.post_id = p.post_id;
+
+-- 약 5%는 작성 후 6시간 안에 수정한 글로 만들어 "수정됨" 표시를 확인할 수 있게 한다.
+UPDATE post p
+    JOIN mock_post mp ON mp.post_id = p.post_id
+SET p.updated_at = p.created_at + INTERVAL 1 + FLOOR(
+        CONV(LEFT(SHA2(CONCAT('post-edit-time-', mp.content), 256), 8), 16, 10) / 4294967296
+            * (LEAST(TIMESTAMPDIFF(SECOND, p.created_at, @mock_now), 21600) - 1)
+    ) SECOND
+WHERE CONV(LEFT(SHA2(CONCAT('post-edit-', mp.content), 256), 8), 16, 10) / 4294967296 < 0.05;

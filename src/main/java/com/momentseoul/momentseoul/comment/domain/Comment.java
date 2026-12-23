@@ -2,6 +2,7 @@ package com.momentseoul.momentseoul.comment.domain;
 
 import com.momentseoul.momentseoul.comment.exception.CommentError;
 import com.momentseoul.momentseoul.global.error.CoreException;
+import com.momentseoul.momentseoul.member.domain.ResidentType;
 import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
@@ -16,6 +17,7 @@ public class Comment {
     private Long commentId;
     private Long postId;
     private Long memberId;
+    private ResidentType residentType;
     private Long parentCommentId;
     private String content;
     private CommentStatus status;
@@ -26,12 +28,14 @@ public class Comment {
     public static Comment create(
             Long postId,
             Long memberId,
+            ResidentType residentType,
             String content
     ) {
         validateContent(content);
         Comment comment = new Comment();
         comment.postId = requireNonNull(postId);
         comment.memberId = requireNonNull(memberId);
+        comment.residentType = requireNonNull(residentType);
         comment.parentCommentId = null;
         comment.content = content;
         comment.status = CommentStatus.ACTIVE;
@@ -45,13 +49,14 @@ public class Comment {
     public static Comment createReply(
             Long postId,
             Long memberId,
+            ResidentType residentType,
             String content,
             Comment parent
     ) {
         requireNonNull(parent);
         parent.validateActive();
         parent.validateSamePost(postId);
-        Comment reply = create(postId, memberId, content);
+        Comment reply = create(postId, memberId, residentType, content);
         // 대댓글 다는 댓글 a가 이미 대댓글이면 a의 원 댓글 id 사용
         reply.parentCommentId = parent.isReply() ? parent.parentCommentId : parent.commentId;
         return reply;

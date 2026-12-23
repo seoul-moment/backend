@@ -63,6 +63,7 @@ VALUES ('CAFE', '혹시 주차 가능한가요?', '저는 걸어가서 잘 모�
 -- ===================== 2. 댓글 배정 =====================
 
 -- 게시글마다 0~8건을 배정한다. 최근 글일수록 댓글이 쌓일 시간이 짧으므로 10분당 1건으로 제한한다.
+-- 시연 계정의 글에는 4건 이상 배정한다.
 -- 한 게시글 안에서는 같은 회원이나 같은 문장이 원 댓글로 두 번 나오지 않는다.
 CREATE TEMPORARY TABLE mock_chosen_template AS
 SELECT mp.post_id,
@@ -80,28 +81,49 @@ CREATE TEMPORARY TABLE mock_comment_plan AS
 WITH commented_post AS (
     SELECT post_id,
            member_id AS author_id,
+           resident_type AS author_resident_type,
+           zone_id,
            created_at AS post_created_at,
            content AS seed,
            TIMESTAMPDIFF(SECOND, created_at, @mock_now) AS post_age,
-           POW(CONV(LEFT(SHA2(CONCAT('comment-count-', content), 256), 8), 16, 10) / 4294967296, 1.5) AS popularity
+           GREATEST(
+               POW(CONV(LEFT(SHA2(CONCAT('comment-count-', content), 256), 8), 16, 10) / 4294967296, 1.5),
+               IF(is_demo, 0.5, 0)
+           ) AS popularity
     FROM mock_post
 ),
-commenter AS (
+candidate AS (
     SELECT cp.*,
            m.member_id AS commenter_id,
            m.nickname AS commenter_nickname,
-           ROW_NUMBER() OVER (
-               PARTITION BY cp.post_id
-               ORDER BY SHA2(CONCAT('commenter-', cp.seed, m.email), 256)
-           ) AS comment_no
+           IF(m.zone_id <=> cp.zone_id, 'RESIDENT', 'VISITOR') AS commenter_resident_type,
+           SHA2(CONCAT('commenter-', cp.seed, m.email), 256) AS pick_hash
     FROM commented_post cp
     JOIN member m ON m.member_id <> cp.author_id
     WHERE m.email LIKE 'mock%@mock.momentseoul.test'
 ),
+picked AS (
+    SELECT c.*,
+           ROW_NUMBER() OVER (PARTITION BY c.post_id, c.commenter_resident_type ORDER BY c.pick_hash) AS pick_no
+    FROM candidate c
+),
+-- 자치구별 회원 수와 관계없이 원 댓글의 약 65%를 해당 자치구 주민이 작성하도록 주민과 방문객을 섞는다.
+commenter AS (
+    SELECT p.*,
+           ROW_NUMBER() OVER (
+               PARTITION BY p.post_id
+               ORDER BY (p.pick_no - CONV(LEFT(p.pick_hash, 8), 16, 10) / 4294967296)
+                            / IF(p.commenter_resident_type = 'RESIDENT', 0.6, 0.4),
+                        p.pick_hash
+           ) AS comment_no
+    FROM picked p
+),
 root_comment AS (
     SELECT c.post_id,
            c.author_id,
+           c.author_resident_type,
            c.commenter_id,
+           c.commenter_resident_type,
            c.commenter_nickname,
            c.seed,
            t.content,
@@ -126,7 +148,9 @@ replied AS (
 )
 SELECT post_id,
        author_id,
+       author_resident_type,
        commenter_id,
+       commenter_resident_type,
        content,
        created_at,
        IF(reply_rand < 0.75, author_reply, NULL) AS author_reply,
@@ -140,14 +164,14 @@ FROM replied;
 -- ===================== 3. 저장 =====================
 
 -- 원 댓글
-INSERT INTO comment (post_id, member_id, parent_comment_id, content, status, created_at, updated_at)
-SELECT post_id, commenter_id, NULL, content, 'ACTIVE', created_at, created_at
+INSERT INTO comment (post_id, member_id, resident_type, parent_comment_id, content, status, created_at, updated_at)
+SELECT post_id, commenter_id, commenter_resident_type, NULL, content, 'ACTIVE', created_at, created_at
 FROM mock_comment_plan
 ORDER BY created_at, post_id, commenter_id;
 
 -- 게시글 작성자의 대댓글
-INSERT INTO comment (post_id, member_id, parent_comment_id, content, status, created_at, updated_at)
-SELECT cp.post_id, cp.author_id, c.comment_id, cp.author_reply, 'ACTIVE',
+INSERT INTO comment (post_id, member_id, resident_type, parent_comment_id, content, status, created_at, updated_at)
+SELECT cp.post_id, cp.author_id, cp.author_resident_type, c.comment_id, cp.author_reply, 'ACTIVE',
        cp.reply_created_at, cp.reply_created_at
 FROM mock_comment_plan cp
          JOIN comment c ON c.post_id = cp.post_id
@@ -157,8 +181,8 @@ WHERE cp.author_reply IS NOT NULL
 ORDER BY cp.reply_created_at, c.comment_id;
 
 -- 원 댓글 작성자의 답글: 대댓글에 단 답글도 parent_comment_id는 원 댓글로 저장한다. (depth 1)
-INSERT INTO comment (post_id, member_id, parent_comment_id, content, status, created_at, updated_at)
-SELECT cp.post_id, cp.commenter_id, c.comment_id, CONCAT('@', author.nickname, ' ', cp.thanks_reply), 'ACTIVE',
+INSERT INTO comment (post_id, member_id, resident_type, parent_comment_id, content, status, created_at, updated_at)
+SELECT cp.post_id, cp.commenter_id, cp.commenter_resident_type, c.comment_id, CONCAT('@', author.nickname, ' ', cp.thanks_reply), 'ACTIVE',
        cp.thanks_created_at, cp.thanks_created_at
 FROM mock_comment_plan cp
          JOIN comment c ON c.post_id = cp.post_id
@@ -167,3 +191,16 @@ FROM mock_comment_plan cp
          JOIN member author ON author.member_id = cp.author_id
 WHERE cp.thanks_reply IS NOT NULL
 ORDER BY cp.thanks_created_at, c.comment_id;
+
+-- ===================== 4. 수정 일시 =====================
+
+-- 약 4%는 작성 후 1시간 안에 수정한 댓글로 만들어 "수정됨" 표시를 확인할 수 있게 한다.
+UPDATE comment c
+    JOIN mock_post mp ON mp.post_id = c.post_id
+    JOIN member m ON m.member_id = c.member_id
+SET c.updated_at = c.created_at + INTERVAL 1 + FLOOR(
+        CONV(LEFT(SHA2(CONCAT('comment-edit-time-', mp.content, m.email, c.content), 256), 8), 16, 10) / 4294967296
+            * (LEAST(TIMESTAMPDIFF(SECOND, c.created_at, @mock_now), 3600) - 1)
+    ) SECOND
+WHERE c.created_at < @mock_now
+  AND CONV(LEFT(SHA2(CONCAT('comment-edit-', mp.content, m.email, c.content), 256), 8), 16, 10) / 4294967296 < 0.04;

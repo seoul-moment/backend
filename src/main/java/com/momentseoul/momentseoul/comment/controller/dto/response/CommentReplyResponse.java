@@ -2,6 +2,7 @@ package com.momentseoul.momentseoul.comment.controller.dto.response;
 
 import com.momentseoul.momentseoul.comment.domain.Comment;
 import com.momentseoul.momentseoul.member.domain.Member;
+import com.momentseoul.momentseoul.member.domain.ResidentType;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
 
@@ -11,6 +12,7 @@ public record CommentReplyResponse(
         Long parentCommentId,
         String authorNickname,
         String authorProfileImageUrl,
+        ResidentType residentType,
         String content,
         boolean mine,
         boolean edited,
@@ -29,6 +31,7 @@ public record CommentReplyResponse(
                 reply.getParentCommentId(),
                 authorNickname,
                 authorProfileImageUrl,
+                reply.getResidentType(),
                 reply.getContent(),
                 mine,
                 edited,
