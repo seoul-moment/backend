@@ -41,7 +41,7 @@ public class AiController implements AiControllerDoc {
             @CurrentZone Zone zone,
             @RequestBody AiQuestionRequest request
     ) {
-        return ApiResponse.success(aiQuestionService.ask(memberId, zone, request.question()));
+        return ApiResponse.success(aiQuestionService.ask(memberId, zone, request.question(), request.conversationId()));
     }
 
     @Override
