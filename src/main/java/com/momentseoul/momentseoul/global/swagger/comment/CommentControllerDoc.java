@@ -27,6 +27,7 @@ public interface CommentControllerDoc {
             description = "현재 위치 Zone에 속한 게시글의 댓글 목록을 계층 구조로 조회합니다. "
                     + "원 댓글은 작성순으로 정렬되며, 각 원 댓글의 replies에 대댓글(depth 1)이 작성순으로 포함됩니다. "
                     + "삭제된 댓글은 조회되지 않으며, 탈퇴한 회원의 댓글은 작성자가 \"탈퇴한 회원\"으로 표시됩니다. "
+                    + "residentType은 작성 시점의 주민(RESIDENT)/방문객(VISITOR) 구분입니다. "
                     + "mine은 요청 회원이 작성한 댓글 여부, edited는 수정 여부를 나타냅니다. "
                     + "현재 위치 Zone과 게시글의 Zone이 다르거나 삭제된 게시글이면 조회할 수 없습니다."
     )
