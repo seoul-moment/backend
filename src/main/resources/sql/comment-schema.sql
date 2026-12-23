@@ -2,6 +2,7 @@ CREATE TABLE IF NOT EXISTS comment (
     comment_id        BIGINT AUTO_INCREMENT PRIMARY KEY,
     post_id           BIGINT       NOT NULL,
     member_id         BIGINT       NOT NULL,
+    resident_type     VARCHAR(10)  NOT NULL,
     parent_comment_id BIGINT       NULL,
     content           VARCHAR(500) NOT NULL,
     status            VARCHAR(10)  NOT NULL,
