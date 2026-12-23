@@ -3,8 +3,10 @@ package com.momentseoul.momentseoul.ai.controller;
 import com.momentseoul.momentseoul.ai.controller.dto.request.AiQuestionRequest;
 import com.momentseoul.momentseoul.ai.controller.dto.response.AiBriefingResponse;
 import com.momentseoul.momentseoul.ai.controller.dto.response.AiQuestionResponse;
+import com.momentseoul.momentseoul.ai.controller.dto.response.PopularPlacesResponse;
 import com.momentseoul.momentseoul.ai.service.AiBriefingService;
 import com.momentseoul.momentseoul.ai.service.AiQuestionService;
+import com.momentseoul.momentseoul.ai.service.PopularPlaceService;
 import com.momentseoul.momentseoul.auth.util.LoginMemberId;
 import com.momentseoul.momentseoul.global.response.ApiResponse;
 import com.momentseoul.momentseoul.global.swagger.ai.AiControllerDoc;
@@ -24,6 +26,7 @@ public class AiController implements AiControllerDoc {
 
     private final AiBriefingService aiBriefingService;
     private final AiQuestionService aiQuestionService;
+    private final PopularPlaceService popularPlaceService;
 
     @Override
     @GetMapping("/briefing")
@@ -39,5 +42,11 @@ public class AiController implements AiControllerDoc {
             @RequestBody AiQuestionRequest request
     ) {
         return ApiResponse.success(aiQuestionService.ask(memberId, zone, request.question()));
+    }
+
+    @Override
+    @GetMapping("/popular-places")
+    public ApiResponse<PopularPlacesResponse> getPopularPlaces(@CurrentZone Zone zone) {
+        return ApiResponse.success(popularPlaceService.getPopularPlaces(zone));
     }
 }

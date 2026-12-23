@@ -216,6 +216,59 @@ class AiControllerTest {
                 .andExpect(jsonPath("$.error.code").value(ZoneError.MISSING_LOCATION_HEADER.getCode()));
     }
 
+    @Test
+    @DisplayName("인기 장소를 조회하면 200 OK와 장소 이름·언급 게시글 수를 반환한다.")
+    void getPopularPlaces_success_returnsPlaces() throws Exception {
+        // given
+        jdbcTemplate.update("""
+                INSERT INTO member (email, nickname, password, profile_image_url, birth_date, gender,
+                status, created_at, updated_at)
+                VALUES ('other@test.com', '다른작성자', 'encoded', '/images/default-profile.png', '2000-01-01', 'MALE',
+                'ACTIVE', NOW(), NOW())
+                """);
+        jdbcTemplate.update("""
+                INSERT INTO post (member_id, resident_type, zone_id, content, latitude, longitude,
+                status, created_at, updated_at)
+                SELECT member_id, 'VISITOR', (SELECT zone_id FROM zone WHERE zone_name = '강남구'), '도산공원 산책',
+                37.5244, 127.0353, 'ACTIVE', ?, ?
+                FROM member
+                """, LocalDateTime.now(), LocalDateTime.now());
+        given(chatModel.call(any(Prompt.class))).willReturn(new ChatResponse(
+                List.of(new Generation(new AssistantMessage("{\"names\": [\"도산공원\"]}")))));
+
+        // when & then
+        mockMvc.perform(authorized(popularPlaces()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.result").value("SUCCESS"))
+                .andExpect(jsonPath("$.data.places.length()").value(1))
+                .andExpect(jsonPath("$.data.places[0].name").value("도산공원"))
+                .andExpect(jsonPath("$.data.places[0].postCount").value(2));
+    }
+
+    @Test
+    @DisplayName("인증 토큰 없이 인기 장소를 조회하면 401 상태와 UNAUTHORIZED 에러를 반환한다.")
+    void getPopularPlaces_unauthenticated_returns401() throws Exception {
+        // given & when & then
+        mockMvc.perform(popularPlaces())
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.error.code").value(CommonError.UNAUTHORIZED.getCode()));
+    }
+
+    @Test
+    @DisplayName("위치 헤더 없이 인기 장소를 조회하면 400 상태와 Z_001 에러를 반환한다.")
+    void getPopularPlaces_missingLocationHeader_returns400() throws Exception {
+        // given & when & then
+        mockMvc.perform(authorized(get("/api/v1/ai/popular-places")))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.code").value(ZoneError.MISSING_LOCATION_HEADER.getCode()));
+    }
+
+    private MockHttpServletRequestBuilder popularPlaces() {
+        return get("/api/v1/ai/popular-places")
+                .header("X-Latitude", "37.4981")
+                .header("X-Longitude", "127.0285");
+    }
+
     private MockHttpServletRequestBuilder briefing() {
         return get("/api/v1/ai/briefing")
                 .header("X-Latitude", "37.4981")
