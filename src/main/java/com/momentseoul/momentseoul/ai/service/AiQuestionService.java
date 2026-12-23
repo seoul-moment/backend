@@ -116,7 +116,7 @@ public class AiQuestionService {
         }
         try {
             List<String> stationNames = stations.stream().map(station -> station.name() + "역").toList();
-            return aiAnswerGenerator.generate(question.getContent(), zone.getZoneName(), stationNames, posts);
+            return aiAnswerGenerator.generate(question.getContent(), zone.getZoneName(), stationNames, posts, List.of());
         } catch (RuntimeException e) {
             aiQuestionUsageRepository.decrease(memberId, today);
             throw e;
