@@ -70,6 +70,17 @@ public class PostController implements PostControllerDoc {
     }
 
     @Override
+    @GetMapping("/me")
+    public ApiResponse<PostFeedResponse> getMyPosts(
+            @LoginMemberId Long memberId,
+            @CurrentZone Zone zone,
+            @RequestParam(required = false) Long cursor,
+            @RequestParam(defaultValue = "20") int size
+    ) {
+        return ApiResponse.success(postService.getMyPosts(memberId, zone.getZoneId(), cursor, size));
+    }
+
+    @Override
     @GetMapping("/{postId}")
     public ApiResponse<PostDetailResponse> getPost(
             @LoginMemberId Long memberId,

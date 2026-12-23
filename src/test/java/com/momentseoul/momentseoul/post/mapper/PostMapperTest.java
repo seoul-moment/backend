@@ -245,6 +245,43 @@ class PostMapperTest {
         assertThat(result).isNotNull().isEmpty();
     }
 
+    // ===================== findAllByMemberIdAndZoneId =====================
+
+    @Test
+    @DisplayName("내가 쓴 글을 조회하면 현재 Zone에 본인이 쓴 ACTIVE 게시글만 post_id 내림차순으로 반환한다.")
+    void findAllByMemberIdAndZoneId_mixedPosts_returnsOnlyOwnActivePostsInZone() {
+        // given
+        LocalDateTime createdAt = LocalDateTime.of(2026, 12, 15, 10, 0);
+        Long otherMemberId = insertMember("member2");
+        Long first = insertPost(memberId, zoneId, "ACTIVE", createdAt);
+        Long second = insertPost(memberId, zoneId, "ACTIVE", createdAt);
+        insertPost(memberId, zoneId, "DELETED", createdAt);
+        insertPost(memberId, otherZoneId, "ACTIVE", createdAt);
+        insertPost(otherMemberId, zoneId, "ACTIVE", createdAt);
+
+        // when
+        List<Post> result = postMapper.findAllByMemberIdAndZoneId(memberId, zoneId, null, 20);
+
+        // then
+        assertThat(result).extracting(Post::getPostId).containsExactly(second, first);
+    }
+
+    @Test
+    @DisplayName("커서와 limit을 전달하면 커서보다 작은 post_id의 내 글을 limit개만 반환한다.")
+    void findAllByMemberIdAndZoneId_withCursorAndLimit_returnsNextPosts() {
+        // given
+        LocalDateTime createdAt = LocalDateTime.of(2026, 12, 15, 10, 0);
+        insertPost(memberId, zoneId, "ACTIVE", createdAt);
+        Long second = insertPost(memberId, zoneId, "ACTIVE", createdAt);
+        Long third = insertPost(memberId, zoneId, "ACTIVE", createdAt);
+
+        // when
+        List<Post> result = postMapper.findAllByMemberIdAndZoneId(memberId, zoneId, third, 1);
+
+        // then
+        assertThat(result).extracting(Post::getPostId).containsExactly(second);
+    }
+
     // ===================== findFeed =====================
 
     @Test

@@ -479,6 +479,58 @@ class PostServiceTest {
                 .isEqualTo(CommonError.INVALID_REQUEST);
     }
 
+    // ===================== getMyPosts =====================
+
+    @Test
+    @DisplayName("내가 쓴 글을 조회하면 현재 Zone에 본인이 쓴 글만 반환한다.")
+    void getMyPosts_mixedPosts_returnsOnlyOwnPostsInZone() {
+        // given
+        Long otherMemberId = insertMember("member2", zoneId, "ACTIVE");
+        Long postId = insertPost(memberId, zoneId, "ACTIVE", NOW.minusHours(4));
+        insertPost(memberId, zoneId, "DELETED", NOW.minusHours(3));
+        insertPost(memberId, otherZoneId, "ACTIVE", NOW.minusHours(2));
+        insertPost(otherMemberId, zoneId, "ACTIVE", NOW.minusHours(1));
+
+        // when
+        PostFeedResponse response = postService.getMyPosts(memberId, zoneId, null, 20);
+
+        // then
+        assertThat(response.posts()).singleElement().satisfies(item -> {
+            assertThat(item.postId()).isEqualTo(postId);
+            assertThat(item.authorNickname()).isEqualTo("member1");
+        });
+        assertThat(response.hasNext()).isFalse();
+        assertThat(response.nextCursor()).isNull();
+    }
+
+    @Test
+    @DisplayName("nextCursor로 다음 페이지를 조회하면 이전 페이지 이후의 내 글을 반환한다.")
+    void getMyPosts_withNextCursor_returnsNextPage() {
+        // given
+        Long first = insertPost(memberId, zoneId, "ACTIVE", NOW.minusDays(3));
+        Long second = insertPost(memberId, zoneId, "ACTIVE", NOW.minusDays(2));
+        insertPost(memberId, zoneId, "ACTIVE", NOW.minusDays(1));
+        Long nextCursor = postService.getMyPosts(memberId, zoneId, null, 2).nextCursor();
+
+        // when
+        PostFeedResponse response = postService.getMyPosts(memberId, zoneId, nextCursor, 2);
+
+        // then
+        assertThat(nextCursor).isEqualTo(second);
+        assertThat(response.posts()).extracting(PostFeedItemResponse::postId).containsExactly(first);
+        assertThat(response.hasNext()).isFalse();
+    }
+
+    @Test
+    @DisplayName("내가 쓴 글의 size가 50을 초과하면 INVALID_REQUEST 예외가 발생한다.")
+    void getMyPosts_sizeOverMax_throwsInvalidRequest() {
+        // when & then
+        assertThatThrownBy(() -> postService.getMyPosts(memberId, zoneId, null, 51))
+                .isInstanceOf(CoreException.class)
+                .extracting(e -> ((CoreException) e).getErrorCode())
+                .isEqualTo(CommonError.INVALID_REQUEST);
+    }
+
     // ===================== getPost - 성공 =====================
 
     @Test
