@@ -14,6 +14,7 @@ import com.momentseoul.momentseoul.post.controller.dto.response.PostFeedItemResp
 import com.momentseoul.momentseoul.post.controller.dto.response.PostFeedResponse;
 import com.momentseoul.momentseoul.post.domain.Post;
 import com.momentseoul.momentseoul.post.domain.PostImage;
+import com.momentseoul.momentseoul.post.domain.PostSort;
 import com.momentseoul.momentseoul.post.exception.PostError;
 import com.momentseoul.momentseoul.post.mapper.PostMapper;
 import com.momentseoul.momentseoul.postlike.mapper.PostLikeMapper;
@@ -97,26 +98,35 @@ public class PostService {
     // ===================== 피드 목록 조회 =====================
 
     @Transactional(readOnly = true)
-    public PostFeedResponse getFeed(Long memberId, Long zoneId, Long cursor, int size) {
+    public PostFeedResponse getFeed(
+            Long memberId,
+            Long zoneId,
+            String keyword,
+            PostSort sort,
+            Long cursor,
+            int size
+    ) {
+        // 1. 조회 개수·검색어 검증 → 개수가 1~50 범위를 벗어나거나 검색어가 50자를 초과하면 400
+        validateFeedSize(size);
+        String searchKeyword = normalizeKeyword(keyword);
+
+        // 2. 다음 페이지 존재 여부를 알기 위해 size + 1개 조회 (현재 Zone의 ACTIVE 게시글, sort 순)
+        List<Post> posts = postMapper.findFeed(zoneId, searchKeyword, sort, cursor, size + 1);
+
+        return toFeedResponse(posts, memberId, size);
+    }
+
+    // ===================== 내가 쓴 글 목록 조회 =====================
+
+    @Transactional(readOnly = true)
+    public PostFeedResponse getMyPosts(Long memberId, Long zoneId, Long cursor, int size) {
         // 1. 조회 개수 검증 → 1~50 범위를 벗어나면 400
         validateFeedSize(size);
 
-        // 2. 다음 페이지 존재 여부를 알기 위해 size + 1개 조회 (현재 Zone의 ACTIVE 게시글, post_id 내림차순)
-        List<Post> posts = postMapper.findFeed(zoneId, cursor, size + 1);
+        // 2. 다음 페이지 존재 여부를 알기 위해 size + 1개 조회 (현재 Zone에 본인이 쓴 ACTIVE 게시글, post_id 내림차순)
+        List<Post> posts = postMapper.findAllByMemberIdAndZoneId(memberId, zoneId, cursor, size + 1);
 
-        // 3. size보다 많이 조회되면 다음 페이지가 있으므로 초과분 1개는 응답에서 제외
-        boolean hasNext = posts.size() > size;
-        List<Post> pagePosts = hasNext ? posts.subList(0, size) : posts;
-
-        // 4. 게시글마다 작성자·이미지·좋아요·댓글 정보를 모아 응답 DTO로 변환
-        List<PostFeedItemResponse> items = pagePosts.stream()
-                .map(post -> toFeedItem(post, memberId))
-                .toList();
-
-        // 5. 다음 커서 = 이번 페이지 마지막 게시글 ID (마지막 페이지면 null)
-        Long nextCursor = hasNext ? pagePosts.getLast().getPostId() : null;
-
-        return PostFeedResponse.of(items, nextCursor, hasNext);
+        return toFeedResponse(posts, memberId, size);
     }
 
     // ===================== 게시글 상세 조회 =====================
@@ -207,6 +217,25 @@ public class PostService {
     }
 
     /**
+     * size + 1개까지 조회한 게시글을 한 페이지 분량의 응답 DTO로 변환한다.
+     */
+    private PostFeedResponse toFeedResponse(List<Post> posts, Long memberId, int size) {
+        // 1. size보다 많이 조회되면 다음 페이지가 있으므로 초과분 1개는 응답에서 제외
+        boolean hasNext = posts.size() > size;
+        List<Post> pagePosts = hasNext ? posts.subList(0, size) : posts;
+
+        // 2. 게시글마다 작성자·이미지·좋아요·댓글 정보를 모아 응답 DTO로 변환
+        List<PostFeedItemResponse> items = pagePosts.stream()
+                .map(post -> toFeedItem(post, memberId))
+                .toList();
+
+        // 3. 다음 커서 = 이번 페이지 마지막 게시글 ID (마지막 페이지면 null)
+        Long nextCursor = hasNext ? pagePosts.getLast().getPostId() : null;
+
+        return PostFeedResponse.of(items, nextCursor, hasNext);
+    }
+
+    /**
      * 피드 게시글 1건에 필요한 작성자·이미지·좋아요·댓글 정보를 조회해 응답 DTO로 변환한다.
      */
     private PostFeedItemResponse toFeedItem(Post post, Long memberId) {
@@ -225,6 +254,21 @@ public class PostService {
         long commentCount = commentMapper.countByPostId(postId);
 
         return PostFeedItemResponse.of(post, author, imageUrls, likeCount, liked, commentCount, clock.getZone());
+    }
+
+    /**
+     * 앞뒤 공백을 제거하고, 남은 글자가 없으면 전체 조회를 뜻하는 null을 반환한다.
+     */
+    private String normalizeKeyword(String keyword) {
+        if (keyword == null || keyword.isBlank()) {
+            return null;
+        }
+        String stripped = keyword.strip();
+        // 이모지 1개를 1자로 세기 위해 length() 대신 codePointCount()를 사용한다
+        if (stripped.codePointCount(0, stripped.length()) > 50) {
+            throw new CoreException(CommonError.INVALID_REQUEST);
+        }
+        return stripped;
     }
 
     private void validateFeedSize(int size) {

@@ -7,6 +7,7 @@ import com.momentseoul.momentseoul.comment.service.CommentService;
 import com.momentseoul.momentseoul.post.controller.dto.response.PostAvailabilityResponse;
 import com.momentseoul.momentseoul.post.controller.dto.response.PostFeedItemResponse;
 import com.momentseoul.momentseoul.post.controller.dto.response.PostFeedResponse;
+import com.momentseoul.momentseoul.post.domain.PostSort;
 import com.momentseoul.momentseoul.post.service.PostService;
 import com.momentseoul.momentseoul.support.FixedClockTestConfiguration;
 import com.momentseoul.momentseoul.support.ServiceTest;
@@ -16,6 +17,8 @@ import java.sql.PreparedStatement;
 import java.sql.SQLException;
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Map;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import javax.sql.DataSource;
 import lombok.RequiredArgsConstructor;
@@ -44,7 +47,8 @@ class MockDataScriptTest {
             FixedClockTestConfiguration.FIXED_INSTANT, FixedClockTestConfiguration.ZONE);
     private static final String RAW_PASSWORD = "mock-password-1234";
     private static final List<String> LOAD_SCRIPTS = List.of(
-            "00-cleanup.sql", "01-member.sql", "02-post.sql", "03-comment.sql", "04-post-like.sql");
+            "00-cleanup.sql", "01-member.sql", "02-post-place.sql", "02-post-template.sql", "02-post.sql",
+            "03-comment.sql", "04-post-like.sql");
     private static final String VERIFY_SCRIPT = "05-verify.sql";
 
     private final DataSource dataSource;
@@ -59,20 +63,49 @@ class MockDataScriptTest {
         new ResourceDatabasePopulator(new ClassPathResource("sql/zone-data.sql")).execute(dataSource);
     }
 
-    @ParameterizedTest
-    @ValueSource(strings = {"강남구", "성동구"})
-    @DisplayName("Mock 데이터를 적재하면 규칙 검증을 통과하고 시연 구역마다 게시글 150건이 저장된다.")
-    void loadMockData_passesVerificationAndSavesPosts(String zoneName) throws SQLException {
+    @Test
+    @DisplayName("Mock 데이터를 적재하면 규칙 검증을 통과하고 25개 자치구 모두에 게시글이 저장된다.")
+    void loadMockData_passesVerificationAndSavesPostsInAllZones() throws SQLException {
+        // when
+        loadMockData();
+
+        // then
+        Map<String, Integer> postCounts = countActivePostsByZone();
+        assertThat(postCounts).hasSize(25)
+                .containsEntry("강남구", 150)
+                .containsEntry("성동구", 150);
+        assertThat(postCounts)
+                .allSatisfy((zoneName, count) -> assertThat(count).isGreaterThanOrEqualTo(30));
+    }
+
+    @Test
+    @DisplayName("실제 장소는 해당 자치구의 게시글에서 서로 다른 회원 3명 이상이 언급한다.")
+    void loadMockData_mentionsRealPlacesByDifferentMembers() throws SQLException {
         // given
-        Long zoneId = findZoneId(zoneName);
+        Map<String, String> zoneNamesByPlace = Map.of(
+                "서울숲", "성동구",
+                "무신사", "성동구",
+                "베통", "성동구",
+                "잠원한강공원", "서초구",
+                "스타벅스 선릉역점", "강남구");
 
         // when
         loadMockData();
 
         // then
-        Integer postCount = jdbcTemplate.queryForObject(
-                "SELECT COUNT(*) FROM post WHERE zone_id = ? AND status = 'ACTIVE'", Integer.class, zoneId);
-        assertThat(postCount).isEqualTo(150);
+        assertThat(zoneNamesByPlace).allSatisfy((placeName, zoneName) ->
+                assertThat(countMembersMentioning(placeName, zoneName)).isGreaterThanOrEqualTo(3));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"2026-12-31T00:30:00", "2026-12-31T04:00:00", "2026-12-31T19:45:00"})
+    @DisplayName("시연 기준 일시가 하루 중 언제여도 규칙 검증을 통과한다.")
+    void loadMockData_atAnyTimeOfDay_passesVerification(LocalDateTime mockNow) throws SQLException {
+        // when
+        loadMockData(mockNow);
+
+        // then
+        assertThat(countActivePostsByZone()).hasSize(25);
     }
 
     @Test
@@ -143,7 +176,7 @@ class MockDataScriptTest {
     void verifyMockData_withViolation_throwsException() throws SQLException {
         try (Connection connection = dataSource.getConnection()) {
             // given
-            prepareSession(connection);
+            prepareSession(connection, NOW);
             LOAD_SCRIPTS.forEach(script -> executeScript(connection, script));
             jdbcTemplate.update("UPDATE post SET latitude = 37.3947, longitude = 127.1112 ORDER BY post_id LIMIT 1");
 
@@ -196,7 +229,7 @@ class MockDataScriptTest {
         loadMockData();
 
         // when
-        PostFeedResponse response = postService.getFeed(findDemoMemberId(), findZoneId(zoneName), null, 50);
+        PostFeedResponse response = postService.getFeed(findDemoMemberId(), findZoneId(zoneName), null, PostSort.LATEST, null, 50);
 
         // then
         assertThat(response.posts()).hasSize(50);
@@ -231,10 +264,14 @@ class MockDataScriptTest {
                         .allMatch(reply -> reply.parentCommentId().equals(rootCommentId)));
     }
 
-    /** build-sql.sh와 같은 순서로 하나의 커넥션·트랜잭션에서 스크립트를 실행한다. */
     private void loadMockData() throws SQLException {
+        loadMockData(NOW);
+    }
+
+    /** build-sql.sh와 같은 순서로 하나의 커넥션·트랜잭션에서 스크립트를 실행한다. */
+    private void loadMockData(LocalDateTime mockNow) throws SQLException {
         try (Connection connection = dataSource.getConnection()) {
-            prepareSession(connection);
+            prepareSession(connection, mockNow);
             connection.setAutoCommit(false);
             try {
                 LOAD_SCRIPTS.forEach(script -> executeScript(connection, script));
@@ -249,11 +286,11 @@ class MockDataScriptTest {
         }
     }
 
-    private void prepareSession(Connection connection) throws SQLException {
+    private void prepareSession(Connection connection, LocalDateTime mockNow) throws SQLException {
         try (PreparedStatement statement = connection.prepareStatement(
                 "SET @mock_password_hash = ?, @mock_now = ?")) {
             statement.setString(1, passwordEncoder.encode(RAW_PASSWORD));
-            statement.setObject(2, NOW);
+            statement.setObject(2, mockNow);
             statement.execute();
         }
     }
@@ -261,6 +298,24 @@ class MockDataScriptTest {
     private void executeScript(Connection connection, String fileName) {
         ScriptUtils.executeSqlScript(connection, new EncodedResource(
                 new FileSystemResource("scripts/mock-data/" + fileName), StandardCharsets.UTF_8));
+    }
+
+    private Map<String, Integer> countActivePostsByZone() {
+        return jdbcTemplate.query("""
+                SELECT z.zone_name, COUNT(*) AS post_count
+                FROM post p
+                JOIN zone z ON z.zone_id = p.zone_id
+                WHERE p.status = 'ACTIVE'
+                GROUP BY z.zone_name
+                """, (rs, rowNum) -> Map.entry(rs.getString("zone_name"), rs.getInt("post_count")))
+                .stream()
+                .collect(Collectors.toMap(Map.Entry::getKey, Map.Entry::getValue));
+    }
+
+    private Integer countMembersMentioning(String placeName, String zoneName) {
+        return jdbcTemplate.queryForObject(
+                "SELECT COUNT(DISTINCT member_id) FROM post WHERE zone_id = ? AND content LIKE CONCAT('%', ?, '%')",
+                Integer.class, findZoneId(zoneName), placeName);
     }
 
     private Long insertRegularMember() {

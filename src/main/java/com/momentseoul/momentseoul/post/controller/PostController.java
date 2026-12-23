@@ -9,6 +9,7 @@ import com.momentseoul.momentseoul.post.controller.dto.response.PostAvailability
 import com.momentseoul.momentseoul.post.controller.dto.response.PostCreateResponse;
 import com.momentseoul.momentseoul.post.controller.dto.response.PostDetailResponse;
 import com.momentseoul.momentseoul.post.controller.dto.response.PostFeedResponse;
+import com.momentseoul.momentseoul.post.domain.PostSort;
 import com.momentseoul.momentseoul.post.service.PostService;
 import com.momentseoul.momentseoul.zone.domain.Zone;
 import com.momentseoul.momentseoul.zone.resolver.CurrentLocation;
@@ -63,10 +64,23 @@ public class PostController implements PostControllerDoc {
     public ApiResponse<PostFeedResponse> getFeed(
             @LoginMemberId Long memberId,
             @CurrentZone Zone zone,
+            @RequestParam(required = false) String keyword,
+            @RequestParam(defaultValue = "LATEST") PostSort sort,
             @RequestParam(required = false) Long cursor,
             @RequestParam(defaultValue = "20") int size
     ) {
-        return ApiResponse.success(postService.getFeed(memberId, zone.getZoneId(), cursor, size));
+        return ApiResponse.success(postService.getFeed(memberId, zone.getZoneId(), keyword, sort, cursor, size));
+    }
+
+    @Override
+    @GetMapping("/me")
+    public ApiResponse<PostFeedResponse> getMyPosts(
+            @LoginMemberId Long memberId,
+            @CurrentZone Zone zone,
+            @RequestParam(required = false) Long cursor,
+            @RequestParam(defaultValue = "20") int size
+    ) {
+        return ApiResponse.success(postService.getMyPosts(memberId, zone.getZoneId(), cursor, size));
     }
 
     @Override

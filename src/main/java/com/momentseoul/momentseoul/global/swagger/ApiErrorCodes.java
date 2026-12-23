@@ -1,5 +1,6 @@
 package com.momentseoul.momentseoul.global.swagger;
 
+import com.momentseoul.momentseoul.ai.exception.AiError;
 import com.momentseoul.momentseoul.comment.exception.CommentError;
 import com.momentseoul.momentseoul.global.error.CommonError;
 import com.momentseoul.momentseoul.image.exception.ImageError;
@@ -26,4 +27,6 @@ public @interface ApiErrorCodes {
     CommentError[] comment() default {};
 
     ImageError[] image() default {};
+
+    AiError[] ai() default {};
 }

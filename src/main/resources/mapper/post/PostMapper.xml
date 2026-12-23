@@ -42,11 +42,43 @@
         ORDER BY display_order
     </select>
 
+    <!-- 좋아요가 없는 게시글도 0으로 세어 정렬한다. -->
+    <sql id="likeCount">(SELECT COUNT(*) FROM post_like pl WHERE pl.post_id = p.post_id)</sql>
+
+    <!-- LOCATE는 LIKE와 달리 %와 _를 일반 문자로 비교한다. -->
     <select id="findFeed" resultType="com.momentseoul.momentseoul.post.domain.Post">
+        SELECT p.post_id, p.member_id, p.resident_type, p.zone_id, p.content,
+        p.latitude, p.longitude, p.status, p.created_at, p.updated_at
+        FROM post p
+        WHERE p.status = 'ACTIVE'
+        AND p.zone_id = #{zoneId}
+        <if test="keyword != null">
+            AND LOCATE(#{keyword}, p.content) &gt; 0
+        </if>
+        <choose>
+            <when test="sort.name() == 'POPULAR'">
+                <if test="cursor != null">
+                    AND (<include refid="likeCount"/>, p.post_id)
+                    &lt; ((SELECT COUNT(*) FROM post_like WHERE post_id = #{cursor}), #{cursor})
+                </if>
+                ORDER BY <include refid="likeCount"/> DESC, p.post_id DESC
+            </when>
+            <otherwise>
+                <if test="cursor != null">
+                    AND p.post_id &lt; #{cursor}
+                </if>
+                ORDER BY p.post_id DESC
+            </otherwise>
+        </choose>
+        LIMIT #{limit}
+    </select>
+
+    <select id="findAllByMemberIdAndZoneId" resultType="com.momentseoul.momentseoul.post.domain.Post">
         SELECT post_id, member_id, resident_type, zone_id, content,
         latitude, longitude, status, created_at, updated_at
         FROM post
         WHERE status = 'ACTIVE'
+        AND member_id = #{memberId}
         AND zone_id = #{zoneId}
         <if test="cursor != null">
             AND post_id &lt; #{cursor}
